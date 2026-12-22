@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+.env
+.venv/
+data/*
+!data/mock_members.json
+!data/ocr_cache/.gitkeep
+evals/reports/*
+!evals/reports/latest.json
+!evals/reports/stress.json
+.pytest_cache/
+.env.*
+!.env.example
+*.pem
+*.key

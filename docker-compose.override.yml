@@ -1,0 +1,11 @@
+# Local override, loaded automatically by `docker compose up`.
+# minio/minio and minio/mc can no longer be pulled from Docker Hub, so use Chainguard's MinIO build.
+# That image contains both the server and the mc client, and is pinned by digest.
+# user 0: the image defaults to a non-root user, which cannot write to a fresh named volume.
+services:
+  minio:
+    image: &minio cgr.dev/chainguard/minio@sha256:bfa661bc333439608b9b8c84e97db9c9129345c03f200de971f75ab80f97f01b
+    user: "0"
+  minio-init:
+    image: *minio
+    user: "0"

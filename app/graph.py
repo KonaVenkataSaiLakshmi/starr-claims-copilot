@@ -1,0 +1,401 @@
+"""LangGraph orchestration.
+
+Two graphs, deliberately different in how they route:
+
+1. CLAIM WORKFLOW (`build_claim_graph`) - extract -> member -> fraud -> adjudicate -> explain -> triage -> persist.
+   Routing is DETERMINISTIC code (conditional edges), never an LLM: the same claim must always give the same amount
+   and decision, an LLM supervisor would add ~1-3 s and tokens per claim, and nothing here is ambiguous. The graph
+   still earns its place: explicit nodes (each timed and retried by the queue), a visible topology, and a triage
+   edge that sets the officer-queue lane (fast_track / standard / investigate / reject_review).
+
+2. OFFICER COPILOT (`build_copilot_graph`) - intent router -> specialist -> respond. Questions ARE open-ended, so the
+   router is rules-first (free, ~0 ms) and falls back to a small LLM call only when no rule is confident. Specialists
+   are grounded in ONE claim; "what-if" re-runs the deterministic rules engine and never asks a model for a number.
+"""
+from __future__ import annotations
+
+import re
+import time
+from datetime import date
+from decimal import Decimal
+from typing import Any, TypedDict
+
+from langgraph.graph import END, START, StateGraph
+from rapidfuzz import fuzz
+
+from . import fraud as fraud_mod
+from .claimdoc import analyze_files
+from .llm import NoLLM, Usage, answer as llm_answer, explain_line
+from .policy import plan_key
+from .rules import Member, adjudicate, decide, parse_iso, pick_config
+
+
+# =============================================================================== claim workflow
+class ClaimState(TypedDict, total=False):
+    claim_id: str
+    row: Any
+    ca: Any
+    member: Member
+    flags: list
+    adj: Any
+    decision: str
+    reason: str
+    ledger: list
+    llm_usage: Usage
+    bill_items: list
+    lane: str
+    timings: dict
+    result: dict
+    t0: float
+    cfg: dict
+    scratch: str
+
+
+LANES = {"approve": "fast_track", "partial": "standard", "query": "investigate", "reject": "reject_review"}
+
+
+def _cite(pol, clause: str, cfg: dict) -> dict:
+    """Policy clause, or a change-request rule from the rules file (its own `text` is the citation)."""
+    if clause in pol.clauses:
+        return pol.cite(clause)
+    for r in cfg.get("extra_copay_rules") or []:
+        if r.get("clause", r.get("id")) == clause:
+            return {"clause": clause, "policy": f"Rules {cfg['version']}", "text": r.get("text", r.get("id", "")), "page": 0}
+    return pol.cite(clause)
+
+
+def build_claim_graph(ctx):
+    from .pipeline import _eyes, jsonable, resolve_member       # late import: pipeline imports this module
+
+    st, repo = ctx.settings, ctx.repo
+
+    def extract(s: ClaimState) -> ClaimState:
+        import json
+        from pathlib import Path
+
+        from .storage import materialize, jpeg_of
+
+        scratch = Path(s["scratch"])
+        row = repo.get_claim(s["claim_id"])
+        refs = json.loads(row["files"])
+        files = [materialize(ctx.blobs, r, scratch, i) for i, r in enumerate(refs)]        # originals fetched into scratch
+        ca = analyze_files(s["claim_id"], files, scratch, st.ocr_langs, st.ocr_dpi,
+                           lambda step, d, t: repo.set_progress(s["claim_id"], step, d, t), ocr_cache=ctx.ocr_cache)
+        pages = []
+        for p in ca.pages:
+            op = ca.ocr_pages[p.index]
+            key = f"pages/{ca.page_hashes[p.index]}.jpg"                                  # content-addressed: identical pages stored once
+            if not ctx.blobs.exists(key):
+                ctx.blobs.put_bytes(key, jpeg_of(Path(op.image_path), st.page_jpeg_quality), "image/jpeg")
+            fi, pn = ca.page_src[p.index]
+            pages.append({"idx": p.index, "file": op.file, "sha": ca.page_hashes[p.index], "doc_type": p.doc_type, "image_key": key,
+                          "src_ref": refs[fi], "src_page": pn, "width": op.width, "height": op.height})
+        repo.save_pages(s["claim_id"], pages)
+        repo.audit(s["claim_id"], "system", "extracted", {"pages": len(ca.pages), "types": [p.doc_type for p in ca.pages]})
+        return {"row": row, "ca": ca, "timings": dict(ca.timings)}
+
+    def member(s: ClaimState) -> ClaimState:
+        t = time.perf_counter()
+        repo.set_progress(s["claim_id"], "member", 0, 1)
+        m = resolve_member(ctx, s["row"]["policy_number"], s["ca"])
+        return {"member": m, "timings": {**s["timings"], "member_s": round(time.perf_counter() - t, 3)}}
+
+    def fraud(s: ClaimState) -> ClaimState:
+        t = time.perf_counter()
+        repo.set_progress(s["claim_id"], "fraud", 0, 1)
+        flags = fraud_mod.run_checks(s["ca"], s["member"], repo.other_bills(s["claim_id"], before=s["row"]["received_at"], sig=fraud_mod.bill_signature(s["ca"]), page_hashes=s["ca"].page_hashes))
+        return {"flags": flags, "timings": {**s["timings"], "fraud_s": round(time.perf_counter() - t, 3)}}
+
+    def adjudicate_node(s: ClaimState) -> ClaimState:
+        t = time.perf_counter()
+        repo.set_progress(s["claim_id"], "adjudicate", 0, 1)
+        ca = s["ca"]
+        items, room = [], {}
+        for b in ca.bills:
+            for it in b.items:
+                items.append({"label": it.label, "category": it.category, "amount": it.amount,
+                              "evidence": it.ev.asdict() if it.ev else None, "corrected": it.corrected})
+        if ca.bill:
+            for k in ("room_type", "room_rate", "room_days"):
+                if k in ca.bill.fields:
+                    room[k.split("_", 1)[1]] = ca.bill.fields[k].value
+        disch = ca.by_type("discharge")
+        age_f = (ca.bill.fields.get("age") if ca.bill else None) or (disch[0].fields.get("age") if disch else None)
+        dx, proc = ca.fields["diagnosis"]["value"], ca.fields["procedure"]["value"]
+        cfg = pick_config(ctx.all_cfgs, ctx.cfg, ca.fields["admission_date"]["value"], st.rules_selection)
+        adj = adjudicate(items=items, room=room, admission=ca.fields["admission_date"]["value"],
+                         discharge=ca.fields["discharge_date"]["value"], diagnosis=dx, procedure=proc,
+                         printed_age=age_f.value if age_f else None, member=s["member"], policies=ctx.policies, cfg=cfg,
+                         eyes=_eyes(f"{dx or ''} {proc or ''}"))
+        billed = ca.fields["total_billed"]["value"] or Decimal(0)
+        decision, reason = decide(adj, [f.code for f in s["flags"]], cfg, billed)
+        return {"cfg": cfg, "bill_items": items, "adj": adj, "decision": decision, "reason": reason,
+                "timings": {**s["timings"], "adjudicate_s": round(time.perf_counter() - t, 3)}}
+
+    def explain(s: ClaimState) -> ClaimState:
+        t = time.perf_counter()
+        pol = ctx.policies.get(s["adj"].plan or "")
+        clause_texts = pol.clauses if pol else {}
+        usage, ledger = Usage(), []
+        for ln in s["adj"].lines:
+            d = ln.asdict()
+            ex = explain_line(ctx.llm, d, clause_texts)
+            d.update(explanation=ex["text"], quotes=ex["quotes"], llm_assisted=ex["assisted"])
+            usage.input_tokens += ex["usage"].input_tokens
+            usage.output_tokens += ex["usage"].output_tokens
+            ledger.append(d)
+        return {"ledger": ledger, "llm_usage": usage,
+                "timings": {**s["timings"], "explain_s": round(time.perf_counter() - t, 3)}}
+
+    def triage(s: ClaimState) -> ClaimState:
+        """Deterministic routing: which officer lane does this claim go to?"""
+        lane = "investigate" if s["flags"] else LANES[s["decision"]]
+        if lane == "fast_track" and any(getattr(pg, "script", "latin") != "latin" for pg in s["ca"].pages):
+            lane = "standard"                      # Hindi pages are read with lower certainty: a person always looks first
+        return {"lane": lane}
+
+    def route_after_triage(s: ClaimState) -> str:
+        return "needs_officer" if s["lane"] in ("investigate", "reject_review") else "clean"
+
+    def mark_officer(s: ClaimState) -> ClaimState:
+        ctx.repo.audit(s["claim_id"], "system", "triage.officer_review", {"lane": s["lane"], "reason": s["reason"]})
+        return {}
+
+    def persist(s: ClaimState) -> ClaimState:
+        from .pipeline import COST_INR_PER_SEC, LLM_INR_PER_MTOK
+
+        ca, adj, flags = s["ca"], s["adj"], s["flags"]
+        f = ca.fields
+        tb = f["total_billed"]["value"]
+        pol = ctx.policies.get(adj.plan or "")
+        timings = dict(s["timings"])
+        timings["total_s"] = round(time.perf_counter() - s["t0"], 3)
+        usage = s["llm_usage"]
+        cost = {"ocr_compute_inr": round(timings["total_s"] * st.cost_inr_per_sec, 4),
+                "llm_inr": round(usage.cost_inr(*LLM_INR_PER_MTOK), 4), "llm_tokens": [usage.input_tokens, usage.output_tokens]}
+        cost["total_inr"] = round(cost["ocr_compute_inr"] + cost["llm_inr"], 4)
+        timings["cost"] = cost
+        result = {
+            "decision": s["decision"], "payable_amount": int(adj.payable),
+            "fields": {"patient_name": f["patient_name"]["value"], "admission_date": f["admission_date"]["value"],
+                       "discharge_date": f["discharge_date"]["value"], "diagnosis": f["diagnosis"]["value"],
+                       "total_billed": jsonable(tb) if tb is not None else None},
+            "fraud_flags": sorted({fl.code for fl in flags}), "reason": s["reason"],
+            "citations": [_cite(pol, c, s["cfg"]) for c in adj.clauses] if pol else [],
+            "ledger": s["ledger"], "trace": adj.trace, "flags": [fl.asdict() for fl in flags],
+            "plan": adj.plan, "claim_type": adj.claim_type, "age_at_admission": adj.age_at_admission,
+            "member_source": s["member"].source, "missing_facts": sorted(set(adj.missing_facts)),
+            "rules_version": s["cfg"]["version"], "lane": s["lane"], "cost_inr": cost["total_inr"],
+            "ocr_corrections": [{"label": i["label"], "amount": float(i["amount"])} for i in s["bill_items"] if i.get("corrected")],
+            "needs_review": s["lane"] in ("investigate", "reject_review"),
+        }
+        from . import outcome as outcome_mod
+        result["outcome"] = outcome_mod.build(tb, adj.payable, s["decision"], s["reason"], result["fraud_flags"], sorted(set(adj.missing_facts)))
+        analysis = {
+            "fields": jsonable(ca.fields),
+            "pages": [{"idx": p.index, "file": ca.ocr_pages[p.index].file, "doc_type": p.doc_type, "score": p.type_score, "script": getattr(p, "script", "latin"),
+                       "ocr_conf": round(sum(l.conf for l in ca.ocr_pages[p.index].lines) / max(1, len(ca.ocr_pages[p.index].lines)), 1),
+                       "src_page": ca.page_src[p.index][1] if getattr(ca, "page_src", None) else None,
+                       "width": ca.ocr_pages[p.index].width, "height": ca.ocr_pages[p.index].height,
+                       "fields": {k: {"value": jsonable(v.value), "ev": v.ev.asdict() if v.ev else None, "conf": v.conf} for k, v in p.fields.items()},
+                       "uncertain": p.uncertain, "text": ca.ocr_pages[p.index].text} for p in ca.pages],
+        }
+        m = s["member"]
+        repo.register_bill(s["claim_id"], fraud_mod.bill_signature(ca), ca.page_hashes)
+        repo.finish(s["claim_id"], jsonable(result), analysis,
+                    jsonable({"plan": m.plan, "sum_insured": m.sum_insured, "dob": m.dob,
+                              "first_policy_start": m.first_policy_start, "source": m.source}),
+                    [fl.asdict() for fl in flags], s["cfg"]["version"], timings)
+        repo.audit(s["claim_id"], "system", "recommended",
+                   {"decision": s["decision"], "payable": result["payable_amount"], "flags": result["fraud_flags"],
+                    "rules_version": s["cfg"]["version"], "lane": s["lane"], "reason": s["reason"]})
+        return {"result": result, "timings": timings}
+
+    g = StateGraph(ClaimState)
+    for name, fn in (("extract", extract), ("member", member), ("fraud", fraud), ("adjudicate", adjudicate_node),
+                     ("explain", explain), ("triage", triage), ("officer_lane", mark_officer), ("persist", persist)):
+        g.add_node(name, fn)
+    g.add_edge(START, "extract")
+    g.add_edge("extract", "member")
+    g.add_edge("member", "fraud")
+    g.add_edge("fraud", "adjudicate")
+    g.add_edge("adjudicate", "explain")
+    g.add_edge("explain", "triage")
+    g.add_conditional_edges("triage", route_after_triage, {"needs_officer": "officer_lane", "clean": "persist"})
+    g.add_edge("officer_lane", "persist")
+    g.add_edge("persist", END)
+    return g.compile(name="claim_workflow")
+
+
+# ================================================================================ officer copilot
+class CopilotState(TypedDict, total=False):
+    claim_id: str
+    question: str
+    intent: str
+    route_mode: str        # rule | llm | default
+    answer: str
+    citations: list
+    detail: dict
+    cost_inr: float
+
+
+INTENT_RULES: list[tuple[str, re.Pattern]] = [
+    ("what_if", re.compile(r"\bwhat if\b|\bsuppose\b|\bif (the|it|she|he|they)\b.*\b(was|were|had|is)\b|\bwould (the )?(payable|amount)\b|\bhypothetical", re.I)),
+    ("fraud_why", re.compile(r"\b(flag|flagged|fraud|suspicious|duplicate|mismatch|tamper|forg|query|why .*(query|queried))", re.I)),
+    ("explain_line", re.compile(r"\b(why|how)\b.*\b(deduct|reduc|payable|paid|pay|capped|cut|lower|less|disallow|not payable|amount|proportion)|\bexplain\b|\bcalculation\b|\bbreak ?down\b", re.I)),
+    ("policy", re.compile(r"\bclause\b|\bpolicy\b|\bwaiting period\b|\bco-?pay\b|\bsub-?limit\b|\bexclusion\b|\bcovered\b|\bcoverage\b|\bwording\b|\broom rent limit\b", re.I)),
+    ("doc_qa", re.compile(r"\b(who|when|which|where|what)\b.*\b(name|date|admit|admitted|discharge|diagnos|doctor|hospital|bill|procedure|age|dob|prescri|lab)", re.I)),
+]
+
+
+KEYWORD_CLAUSES = [
+    (r"co-?pay|copayment|cost sharing", ["6.1"]), (r"waiting|initial|specific", ["3.1", "3.2"]), (r"room|icu|proportion", ["4.1", "4.2"]),
+    (r"cataract|sub-?limit", ["4.3"]), (r"non-?payable|admission kit|toiletr|gloves|attendant|documentation|telephone|cosmetic charges", ["5.1"]),
+    (r"exclu|self-?inflicted|outside india|cosmetic treat", ["5.2"]), (r"fraud|duplicate|altered|inconsistent|misrepresent", ["7.4"]),
+    (r"sum insured|maximum", ["1.3"]), (r"submit|documents? required|within \d+ days|payment is made|settle", ["7.1", "7.3"]),
+    (r"hospitali[sz]ation|24 hours|day ?care", ["1.1"]), (r"network", ["1.2"]), (r"cover|inpatient|in-patient", ["2.1"]),
+]
+
+
+def classify_intent(question: str, llm) -> tuple[str, str, Usage]:
+    """Rules first (free). LLM only if nothing matches AND a model is configured; otherwise default to doc_qa."""
+    for name, rx in INTENT_RULES:
+        if rx.search(question):
+            return name, "rule", Usage()
+    if not isinstance(llm, NoLLM):
+        try:
+            text, usage = llm.complete("Classify the claims-officer question into exactly one of: what_if, fraud_why, explain_line, policy, doc_qa. Reply with the label only.",
+                                       question, 8)
+            label = text.strip().lower().split()[0].strip(".,\"'")
+            if label in {"what_if", "fraud_why", "explain_line", "policy", "doc_qa"}:
+                return label, "llm", usage
+        except Exception:
+            pass
+    return "doc_qa", "default", Usage()
+
+
+def build_copilot_graph(ctx):
+    import json
+
+    def load(cid: str) -> dict:
+        row = ctx.repo.get_claim(cid)
+        if not row or not row["result"]:
+            raise KeyError(f"claim {cid} not processed")
+        return {"row": row, "result": json.loads(row["result"]), "analysis": ctx.repo.get_analysis(cid),
+                "member": json.loads(row["member"] or "{}")}
+
+    def router(s: CopilotState) -> CopilotState:
+        intent, mode, usage = classify_intent(s["question"], ctx.llm)
+        from .pipeline import LLM_INR_PER_MTOK
+        return {"intent": intent, "route_mode": mode, "cost_inr": usage.cost_inr(*LLM_INR_PER_MTOK)}
+
+    def pick(s: CopilotState) -> str:
+        return s["intent"]
+
+    def explain_line_node(s: CopilotState) -> CopilotState:
+        d = load(s["claim_id"])
+        ledger = d["result"]["ledger"]
+        q = s["question"].lower()
+        named = [ln for ln in ledger if fuzz.partial_ratio(ln["label"].lower(), q) >= 85]
+        lines = named or [ln for ln in ledger if ln["payable"] < ln["billed"] - 0.005]
+        if not lines:
+            return {"answer": f"Every line is payable in full. Payable INR {d['result']['payable_amount']}.", "citations": [], "detail": {}}
+        out = [f"- {ln['label']}: billed {ln['billed']:,.0f}, payable {ln['payable']:,.2f}. {ln.get('explanation') or ln['reason']}" for ln in lines]
+        cl = sorted({c for ln in lines for c in ln["clauses"]})
+        return {"answer": "\n".join(out), "citations": [{"clause": c} for c in cl], "detail": {"lines": lines}}
+
+    def policy_node(s: CopilotState) -> CopilotState:
+        d = load(s["claim_id"])
+        pol = ctx.policies.get(d["result"].get("plan") or "")
+        if not pol:
+            return {"answer": "The plan for this claim is not known, so I cannot quote its policy wording.", "citations": []}
+        q = s["question"].lower()
+        hits = []
+        for rx, clauses in KEYWORD_CLAUSES:                    # deterministic keyword -> clause map first
+            if re.search(rx, q):
+                hits += [c for c in clauses if c in pol.clauses and c not in hits]
+        if not hits:
+            scored = sorted(((fuzz.token_set_ratio(q, text.lower()), c) for c, text in pol.clauses.items()), reverse=True)[:2]
+            hits = [c for sc, c in scored if sc >= 30] or [c for _, c in scored[:1]]
+        hits = hits[:3]
+        return {"answer": "\n".join(f"Clause {c} ({pol.title}): {pol.clauses[c]}" for c in hits),
+                "citations": [pol.cite(c) for c in hits]}
+
+    def fraud_node(s: CopilotState) -> CopilotState:
+        d = load(s["claim_id"])
+        flags = d["result"].get("flags", [])
+        if not flags:
+            return {"answer": f"No fraud or quality signals were raised on this claim. Decision: {d['result']['decision']}.", "citations": []}
+        return {"answer": "\n".join(f"- {f['code']}: {f['detail']}" for f in flags) + "\nEach flag links to the page region it came from in the claim view.",
+                "citations": [e for f in flags for e in f.get("evidence", [])]}
+
+    def what_if_node(s: CopilotState) -> CopilotState:
+        d = load(s["claim_id"])
+        q = s["question"].lower()
+        m = d["member"]
+        member = Member(plan=m.get("plan"), sum_insured=Decimal(str(m["sum_insured"])) if m.get("sum_insured") else None,
+                        dob=parse_iso(m.get("dob")), first_policy_start=parse_iso(m.get("first_policy_start")), source=m.get("source", ""))
+        changes = []
+        mp = re.search(r"\b(smart|family|senior)\b", q)
+        if mp:
+            member.plan, _ = mp.group(1), changes.append(f"plan = {mp.group(1)}")
+        ma = re.search(r"\bage\s*(?:was|is|of)?\s*(\d{2,3})\b|\b(\d{2,3})\s*(?:years|yrs|year old)", q)
+        printed_age = None
+        if ma:
+            printed_age = int(ma.group(1) or ma.group(2))
+            member.dob = None
+            changes.append(f"age = {printed_age}")
+        bill_pg = next((p for p in d["analysis"]["pages"] if p["doc_type"] == "bill"), None)
+        room = {}
+        if bill_pg:
+            f = bill_pg["fields"]
+            room = {"type": f.get("room_type", {}).get("value", "normal"), "rate": Decimal(str(f["room_rate"]["value"])) if "room_rate" in f else None,
+                    "days": f.get("room_days", {}).get("value")}
+        rescale_room = False
+        mr = re.search(r"room\D{0,25}?(\d[\d,]*)\s*(?:/|per)?\s*(?:day|night)?", q)
+        if mr and room.get("rate") is not None:
+            room["rate"] = Decimal(mr.group(1).replace(",", ""))
+            changes.append(f"room rate = {room['rate']}/day")
+            rescale_room = True
+        if re.search(r"\bicu\b", q):
+            room["type"] = "icu"
+            changes.append("room = ICU")
+        if not changes:
+            return {"answer": "I can re-run the rules for: a different plan (smart/family/senior), age, room rate per day, or ICU. Try e.g. 'what if the room was 4000 per day?'.", "citations": []}
+        items = [{"label": ln["label"], "category": ln["category"], "amount": Decimal(str(ln["billed"]))} for ln in d["result"]["ledger"]]
+        if rescale_room and room.get("days"):                      # the room-rent line moves with the rate
+            for it in items:
+                if it["category"] == "room_rent":
+                    it["amount"] = room["rate"] * int(room["days"])
+        fields = d["result"]["fields"]
+        adj = adjudicate(items=items, room=room, admission=fields["admission_date"], discharge=fields["discharge_date"],
+                         diagnosis=fields["diagnosis"], procedure=None, printed_age=printed_age, member=member,
+                         policies=ctx.policies,
+                         cfg=next((c for c in ctx.all_cfgs if c["version"] == d["result"].get("rules_version")), ctx.cfg))
+        before = d["result"]["payable_amount"]
+        return {"answer": f"With {', '.join(changes)}: payable would be INR {int(adj.payable):,} (currently INR {before:,}). "
+                          f"Computed by the rules engine, not the language model.\n" + "\n".join(adj.trace),
+                "citations": [{"clause": c} for c in adj.clauses], "detail": {"before": before, "after": int(adj.payable)}}
+
+    def doc_node(s: CopilotState) -> CopilotState:
+        d = load(s["claim_id"])
+        pages = [{"page": p["idx"] + 1, "type": p["doc_type"], "text": p["text"]} for p in d["analysis"]["pages"]]
+        out = llm_answer(ctx.llm, s["question"], {"pages": pages, "fields": d["result"]["fields"]})
+        from .pipeline import LLM_INR_PER_MTOK
+        return {"answer": out["answer"], "citations": [{"page": c} for c in out["citations"]],
+                "cost_inr": s.get("cost_inr", 0) + out["usage"].cost_inr(*LLM_INR_PER_MTOK), "detail": {"mode": out["mode"], "grounded": out["grounded"]}}
+
+    def respond(s: CopilotState) -> CopilotState:
+        return {"answer": s["answer"]}
+
+    g = StateGraph(CopilotState)
+    g.add_node("router", router)
+    for n, fn in (("explain_line", explain_line_node), ("policy", policy_node), ("fraud_why", fraud_node),
+                  ("what_if", what_if_node), ("doc_qa", doc_node), ("respond", respond)):
+        g.add_node(n, fn)
+    g.add_edge(START, "router")
+    g.add_conditional_edges("router", pick, {k: k for k in ("explain_line", "policy", "fraud_why", "what_if", "doc_qa")})
+    for n in ("explain_line", "policy", "fraud_why", "what_if", "doc_qa"):
+        g.add_edge(n, "respond")
+    g.add_edge("respond", END)
+    return g.compile(name="officer_copilot")

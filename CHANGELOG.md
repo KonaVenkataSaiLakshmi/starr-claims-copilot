@@ -1,0 +1,85 @@
+# Changelog
+
+## Secrets come only from Vercel in production (23 Dec)
+- On Vercel the app no longer reads a `.env` file, so a stray one cannot fill in variables missing from the project settings. Local runs still read it.
+- `/health` `setup_warnings` names any missing `SOAP_URL`, `SOAP_USER` or `SOAP_PASSWORD`. Tests added for both.
+- Added `.gitignore` and `.vercelignore`; `.env.example` lists the Postgres and MinIO logins that Docker Compose requires.
+
+## Docs, recordings and an assistant fix (23 Dec)
+- README and ARCHITECTURE rewritten; README has recorded browser animations (upload, live dashboard, claim detail tour, claimant chat, officer assistant) and approve/partial screenshots.
+- Fix found while recording: "show anita das reports" (lower-case full name) matched every Anita; the assistant now treats a run of name words as a full name, and a full name with typos ("lalita bhat") resolves to the closest full name instead of every patient with that surname. Test added.
+
+## Vercel deployment (23 Dec)
+- `api/index.py`, `vercel.json` (region bom1, 300 s), `.vercelignore`; context is built lazily (no reliance on the lifespan hook).
+- Azure Document Intelligence OCR engine (`OCR_ENGINE=azure`) with 429/Retry-After handling, parallel page reads, and a cropped-line re-read replacing the OpenCV one.
+- `BLOB_BACKEND=db`: objects in the database (migration 7); `POSTGRES_URL`/`postgres://` accepted; pooler-safe connections.
+- Poll-driven processing (`pipeline.drive`): status polls, the queue and claim pages run queued claims when there is no worker.
+- No system binaries needed: PDF render/page count by pypdfium2, thumbnails and image checks by Pillow, policy text from committed `policies/*.txt` (identical parse verified, also with the pypdfium2 fallback).
+- Requirements split: lean `requirements.txt` for Vercel, `requirements-local.txt` for Docker/evals. `/health` adds `setup_warnings`.
+
+## Secrets out of the repo (23 Dec)
+- `.env.example` and `docker-compose.yml` no longer carry the SOAP host/user/password or default DB/MinIO passwords; compose requires them from `.env`.
+- `/health` reports `secrets_set` booleans; `docs/SECRETS.md`; `tests/test_no_secrets.py` blocks committed credentials.
+
+## SOAP adapter checked against the sandbox's own help page (22 Dec)
+- Contract (operations, namespace, fields, fault codes, RequestId idempotency) matched what the sandbox documents at GET /.
+- Default endpoint is now `/core`; a plain-text 200 (the help page) is no longer mistaken for the SOAP endpoint.
+- Sessions renew after 24 calls (sandbox limit is 25) as well as at 270 s (limit 5 minutes).
+
+## Retrieval and chat fixes (22 Dec)
+- Assistant no longer refuses when the officer name is empty: lookups run as actor "guest" (token still enforced if `OFFICER_TOKEN` is set); approve/override still require a name and now focus the Officer box.
+- New `app/retrieval.py`: claim id, policy number (indexed, migration 6), exact/prefix name, then typo-tolerant name match (rapidfuzz on cached distinct names). Ambiguity asks "which one?"; an unknown name says so instead of reusing the previous claim.
+- Claimant chat: repeated name acknowledged once; one next-step message instead of two competing prompts; existing claim status shown only when name AND policy number both match (never fraud flags or the recommendation).
+
+## Outcome, policy calculation view, metadata tree, page table
+- Every claim now carries `outcome` (FULL / PARTIAL / REJECT) computed from the policy calculation, plus whether it is HELD and why (unverified fact, fraud signal). The workflow `decision` is unchanged, so the test hook contract is untouched. Queue rows, the claim banner, the decision bar default and the assistant all show it.
+- Claim screen: "Policy calculation" tab with billed / deducted / payable tiles, deductions grouped by clause with the clause text expandable, the line-by-line ledger and the trace.
+- Metadata tab and audit entries use an expandable, searchable JSON tree (copy, expand all, collapse all) instead of text.
+- Migration 5: `kb_pages` (one row per page with its text). Assistant skill `page_search`: "which pages mention room rent". `app/citations.py` verifies "[file, page N]" citations against real pages for any future model-written answer.
+
+## Real data instead of mock
+- `data/policy_register.json` + `data/mock_members.json` rebuilt from the real pack (58 policies, 60 claims) by `scripts/build_register.py`; the earlier mock invented identical members.
+- `.env.example` and compose carry the brief's sandbox core URL and credentials.
+- Fraud: when the core returns `MemberName` / `Age`, the documents are compared with them (not for family floaters).
+
+## Chat page: officer mode, less nagging
+- `/chat` shows an "Officer mode" switch when an officer name is saved in the workbench: names and claim ids then go to the officer assistant (status, prescription, receipts, calculation, audit). Without it the page stays the claimant intake bot.
+- The claimant bot asks for the policy number once, not after every message, and says documents can be sent first.
+
+## Prescription knowledge base
+- Prescriptions are read at ingestion (`app/prescription.py`) into table `kb_prescriptions` (migration 4): patient, doctor, hospital, date, and each medicine with strength, dosing pattern and duration. The scanned line is kept beside every parsed value; OCR confusions fixed (7→1 in a dosing pattern, "Sd"→5 days) are listed; unreadable values stay blank (strengths are never guessed).
+- Assistant: "prescription" is answered from the knowledge base; "which claims have ibuprofen" searches it across claims; the case file shows what was prescribed. Earlier claims are indexed on first use.
+
+## Fix pass: upload rules, chat slot-filling, attachments, setup
+- Upload: policy number is mandatory (normalised, validated); claim id is optional and generated (`CLM-YYYYMMDD-XXXXXX`); a duplicate id returns 409. The test hook is unchanged.
+- Chat: understands a bare patient name, "patient name" with no value, "sth 2400074", "my name is ..."; a policy number is never read as an amount; unknown input says what is still missing.
+- Chat attachments: each upload shows a thumbnail card with Preview and Download (`/api/intake/{sid}/docs/{i}[/thumb]`, session-scoped). PDFs are no longer served under a CSP sandbox (Chrome refuses to render them).
+- Setup: `.env` is now read automatically; `uvicorn app.main:app` works; the workbench shows a banner when the policy core is not connected (claims then correctly land in "query").
+
+## 2026-12-22 · claimant chatbot, control tower, officer assistant, Hindi, event relay
+- **Claimant chatbot** (`/chat`, `app/intake.py`, Pydantic models in `app/schemas.py`): text, photos, PDFs, Word/ODT/RTF/TXT/Excel; slot-filling state machine, templated replies only; typed values are "declared" and never used for money; claimants never see fraud flags or the recommendation.
+- **Control tower** (Control tower tab, `/api/live`): live claim flow, throughput, SLA ring, lanes, money waterfall, fraud board, turnaround vs baseline, pilot scorecard, system health, audit feed.
+- **Claim evidence**: Confidence, Receipts and Report tabs; `/api/claims/{id}/report` (JSON or printable HTML), audited original downloads; evidence now carries OCR confidence.
+- **Officer assistant** (`/api/assistant`, `app/assistant.py`, `skills/`): scoped retrieval by patient/claim, bounded memory for follow-ups, pluggable skills, every claim it opens is audited.
+- **Hindi**: printed Devanagari pages read via `eng+hin` (only when real Hindi lines are found), mapped to the same fields; never fast-tracked.
+- **Event relay**: the audit log is the outbox; log or Kafka sink with a DB lease, per-claim ordering, no personal data in events.
+- Eval contract is validated (`EvalStatus`) before the test hook answers. Stress eval now plants name, age and impossible-date faults too: 23/23. Migrations 2-3 (intake sessions, relay cursor, patient index).
+
+## 2026-12-22 · production storage and scale
+- PostgreSQL backend behind `Repo` (SQLite kept for pilots): versioned migrations, pooled connections, `SKIP LOCKED` leasing, advisory-locked audit chain with streamed and incremental verification, indexed duplicate lookups, denormalised columns, daily rollups.
+- Object storage (local or S3-compatible): content-addressed originals, JPEG pages (3.4x smaller than PNG), OCR cache, analysis documents; pages re-rendered on demand.
+- Retention job with legal hold; stand-alone worker process; paged, index-backed queue API.
+- 1M-claim benchmark (`scripts/bench_db.py`) drove: queue 540 ms to 0.6 ms, audit lookup 95 ms to 0.3 ms, 30-day dashboard 1.4 s to 0.11 s.
+- Docker Compose now runs Postgres, MinIO, API and scalable workers; CI runs the Postgres variants.
+
+## 2026-12-22 · hardening
+- Stress harness (`evals/stress.py`), 17/17. Fixed: age read with an extra digit, sum insured read as a fragment, co-pay shown as `2E+1%`.
+- `RULES_SELECTION=admission_date`; change-request rules carry their own citation text; non-numeric clause ids no longer crash sorting.
+- Live Analytics and Evaluation pages, `/api/analytics`, `/api/evals`, retry endpoint, `scripts/seed_demo.py`.
+
+## 2026-12-22 · rules v1 (initial)
+- Rules file `rules/2026-12-22.v1.yaml`: six claim types, non-payables, approve threshold 0.95.
+- Gold set: 20/20 claims fully correct (field F1 1.0, payable exact, decisions 20/20, fraud precision/recall 1.0).
+
+## 2026-12-23 · change request (to be completed when the CR unlocks)
+Procedure: copy the latest rules file to `rules/<date>.v2.yaml`, add the claim type under `claim_types` and the co-pay under `extra_copay_rules` (with `text` for the citation), add gold cases, run `python evals/run_evals.py`, record before/after here. `tests/test_change_request.py` rehearses this.

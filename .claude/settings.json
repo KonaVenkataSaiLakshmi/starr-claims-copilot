@@ -1,0 +1,12 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(cd /Users/konavenkatasailakshmi/work/starr-claims-copilot; diff -rq ~/Downloads/starr-claims-copilot . -x .git -x __pycache__ -x .DS_Store | head -40; grep -rn 'soap_push\\\\|submit_decision' app --include='*.py' | head; sed -n 225,285p app/main.py)",
+      "Read(//Users/konavenkatasailakshmi/Downloads/starr-claims-copilot/**)",
+      "Bash(docker rm *)",
+      "Bash(curl -s localhost:8000/health)",
+      "Bash(curl -s 'localhost:8000/api/claims?view=all&limit=100')",
+      "Bash(python3 -c \"import json,sys; d=json.load\\(sys.stdin\\); print\\(len\\(d\\), sorted\\(c['claim_id'] for c in d\\)\\)\")"
+    ]
+  }
+}

@@ -1,0 +1,16 @@
+# Single-container pilot: SQLite + local disk, API and worker in one process. Fine for one host and a few thousand claims.
+services:
+  api:
+    build: .
+    ports: ["8000:8000"]
+    env_file: [.env]
+    environment: {DATA_DIR: /srv/app/data, SOAP_URL: "${SOAP_URL:-http://core-mock:9000}", TZ: Asia/Kolkata}
+    volumes: ["claims-data:/srv/app/data"]
+    depends_on: [core-mock]
+    restart: unless-stopped
+  core-mock:
+    build: .
+    command: ["uvicorn", "app.mock_core:app", "--host", "0.0.0.0", "--port", "9000"]
+    environment: {MOCK_MEMBERS: /srv/app/data/mock_members.json}
+    volumes: ["./data/mock_members.json:/srv/app/data/mock_members.json:ro"]
+volumes: {claims-data: {}}

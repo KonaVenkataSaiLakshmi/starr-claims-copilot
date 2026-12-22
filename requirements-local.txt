@@ -1,0 +1,8 @@
+# Self-hosted / Docker / evals: adds the local OCR path (tesseract binary + OpenCV re-reads) and S3/MinIO object storage.
+-r requirements.txt
+opencv-python-headless>=4.9
+numpy>=1.26
+pytesseract>=0.3.10
+pdfplumber>=0.11
+pypdf>=4.0
+boto3>=1.34

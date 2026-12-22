@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Starr Health · File a claim</title>
+<style>
+:root{--blue:#0064e6;--ink:#10243e;--mut:#5b6b80;--line:#dbe3ee;--bg:#f4f7fb;--ok:#127a4b;--warn:#a15c00}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:var(--ink);background:var(--bg);height:100vh;display:flex;flex-direction:column}
+header{background:var(--blue);color:#fff;padding:12px 18px;display:flex;align-items:center;gap:12px}
+header b{font-size:17px}header small{opacity:.85}
+header a{margin-left:auto;color:#fff;opacity:.85;font-size:13px}
+main{flex:1;display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:14px;padding:14px;min-height:0;max-width:1100px;width:100%;margin:0 auto}
+@media(max-width:820px){main{grid-template-columns:1fr}aside{display:none}}
+.chat{background:#fff;border:1px solid var(--line);border-radius:14px;display:flex;flex-direction:column;min-height:0}
+#log{flex:1;overflow:auto;padding:16px;display:flex;flex-direction:column;gap:10px}
+.m{max-width:82%;padding:9px 13px;border-radius:14px;white-space:pre-wrap;word-wrap:break-word}
+.bot{background:#eef3fb;align-self:flex-start;border-bottom-left-radius:4px}
+.me{background:var(--blue);color:#fff;align-self:flex-end;border-bottom-right-radius:4px}
+.file{display:inline-block;background:#fff;border:1px solid var(--line);border-radius:8px;padding:2px 8px;margin:2px 4px 0 0;font-size:12px;color:var(--ink)}
+.att-card{display:flex;gap:10px;align-items:center;background:#fff;border:1px solid var(--line);border-radius:10px;padding:6px;margin-top:6px;color:var(--ink);max-width:340px}
+.att-card img{width:56px;height:72px;object-fit:cover;border-radius:6px;border:1px solid var(--line);background:#f4f7fb;cursor:zoom-in}
+.att-card .meta{flex:1;min-width:0;font-size:13px}.att-card .meta b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.att-card .meta small{color:var(--mut)}.att-card a{color:var(--blue);font-size:12px;margin-right:10px;text-decoration:none;cursor:pointer}
+#lightbox{position:fixed;inset:0;background:rgba(10,20,35,.8);display:none;align-items:center;justify-content:center;z-index:9}
+#lightbox.on{display:flex}#lightbox iframe,#lightbox img{max-width:92vw;max-height:92vh;background:#fff;border-radius:8px;width:min(900px,92vw);height:90vh;object-fit:contain}
+#lightbox img{height:auto}
+.typing{color:var(--mut);font-size:13px;align-self:flex-start}
+#chips{padding:0 14px 8px;display:flex;gap:8px;flex-wrap:wrap}
+.chip{border:1px solid var(--blue);color:var(--blue);background:#fff;border-radius:999px;padding:5px 12px;font-size:13px;cursor:pointer}
+.chip:hover{background:#eaf2ff}
+form{display:flex;gap:8px;padding:12px;border-top:1px solid var(--line);align-items:flex-end}
+textarea{flex:1;resize:none;border:1px solid var(--line);border-radius:10px;padding:10px;font:inherit;max-height:120px}
+button.send{background:var(--blue);color:#fff;border:0;border-radius:10px;padding:10px 16px;font-weight:600;cursor:pointer}
+button.att{background:#fff;border:1px solid var(--line);border-radius:10px;padding:9px 12px;cursor:pointer;font-size:16px}
+button:disabled{opacity:.5;cursor:default}
+#staged{padding:0 14px;display:flex;gap:6px;flex-wrap:wrap}
+#staged .file button{border:0;background:none;cursor:pointer;color:var(--mut)}
+aside{background:#fff;border:1px solid var(--line);border-radius:14px;padding:16px;overflow:auto}
+aside h3{margin:0 0 10px;font-size:14px;text-transform:uppercase;letter-spacing:.04em;color:var(--mut)}
+.ck{display:flex;gap:8px;padding:6px 0;border-bottom:1px dashed var(--line);font-size:14px}
+.ck i{font-style:normal;width:18px}.ck.done i{color:var(--ok)}.ck.needed i{color:var(--warn)}.ck.optional i{color:var(--mut)}
+.ck small{display:block;color:var(--mut)}
+.bar{height:6px;background:var(--line);border-radius:4px;overflow:hidden;margin:10px 0}
+.bar div{height:100%;background:var(--blue);transition:width .4s}
+.drop{outline:2px dashed var(--blue);outline-offset:-8px}
+.ref{font-size:12px;color:var(--mut);margin-top:12px;word-break:break-all}
+.priv{font-size:12px;color:var(--mut);margin-top:14px}
+</style>
+</head>
+<body>
+<header><b>Starr Health</b><small id="modeTxt">Claim assistant</small>
+  <label id="offBox" hidden style="margin-left:18px;font-size:13px;cursor:pointer"><input type="checkbox" id="offMode"> Officer mode: look up claims by patient name or claim id</label>
+  <a href="/">Officer workbench</a></header>
+<main>
+  <section class="chat" id="chat">
+    <div id="log" aria-live="polite"></div>
+    <div id="chips"></div>
+    <div id="staged"></div>
+    <form id="f">
+      <input type="file" id="pick" multiple hidden accept=".pdf,.jpg,.jpeg,.png,.tif,.tiff,.webp,.docx,.doc,.odt,.rtf,.txt,.xlsx,.xls,image/*">
+      <button type="button" class="att" id="attach" title="Attach photos, PDFs or Word files" aria-label="Attach files">📎</button>
+      <textarea id="t" rows="1" placeholder="Type details, or attach your documents…" aria-label="Message"></textarea>
+      <button class="send" id="go">Send</button>
+    </form>
+  </section>
+  <aside>
+    <h3>Your claim</h3>
+    <div id="prog" hidden><div class="bar"><div id="pbar" style="width:0"></div></div><div id="ptxt" class="priv"></div></div>
+    <div id="ck"></div>
+    <div class="ref" id="ref"></div>
+    <div class="priv">What you type is shown to the claims officer as “declared”. Amounts are always taken from your bill, not from what you type. Your documents stay in India and are seen only by Starr claims staff.</div>
+  </aside>
+</main>
+<div id="lightbox" onclick="this.classList.remove('on');this.innerHTML=''"></div>
+<script>
+const $=s=>document.querySelector(s);
+let sid=localStorage.getItem('starr_sid'),staged=[],poll=null,shown=0,busy=false;
+const esc=s=>String(s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+const shownDocs=new Set();
+function view(i,isImg){const u=`/api/intake/${sid}/docs/${i}`,lb=$('#lightbox');lb.innerHTML=isImg?`<img src="${u}" alt="">`:`<iframe src="${u}" title="Preview"></iframe>`;lb.classList.add('on')}
+function card(d,i){const isImg=d.kind==='image';const el=document.createElement('div');el.className='att-card';
+  el.innerHTML=`<img src="/api/intake/${sid}/docs/${i}/thumb" alt="Preview of ${esc(d.name)}" loading="lazy"><div class="meta"><b title="${esc(d.name)}">${esc(d.name)}</b><small>${d.pages} page${d.pages===1?'':'s'}${d.kind==='converted'?' · converted to PDF':''} · ${(d.bytes/1024).toFixed(0)} KB</small><div><a data-v>Preview</a><a href="/api/intake/${sid}/docs/${i}?download=1" download>Download</a></div></div>`;
+  el.querySelector('img').onclick=el.querySelector('[data-v]').onclick=()=>view(i,isImg);return el}
+function add(role,text,files){const d=document.createElement('div');d.className='m '+role;d.innerHTML=esc(text)+(files||[]).map(f=>`<span class="file">📄 ${esc(f)}</span>`).join('');$('#log').appendChild(d);$('#log').scrollTop=1e9;return d}
+function addCards(docs){(docs||[]).forEach((d,i)=>{if(shownDocs.has(d.ref))return;shownDocs.add(d.ref);const w=document.createElement('div');w.className='m bot';w.style.background='transparent';w.style.padding='0';w.appendChild(card(d,i));$('#log').appendChild(w)});$('#log').scrollTop=1e9}
+function render(r){
+  (r.messages||[]).forEach(m=>add('bot',m));addCards(r.docs);
+  $('#chips').innerHTML='';(r.chips||[]).forEach(c=>{const b=document.createElement('button');b.type='button';b.className='chip';b.textContent=c.label;b.onclick=()=>send(c.send);$('#chips').appendChild(b)});
+  $('#ck').innerHTML=(r.checklist||[]).map(c=>`<div class="ck ${c.state}"><i>${c.state==='done'?'✓':c.state==='needed'?'●':'○'}</i><div>${esc(c.item)}<small>${esc(c.detail||(c.state==='optional'?'optional':''))}</small></div></div>`).join('');
+  $('#ref').textContent=r.stage==='submitted'?'Claim reference: '+r.claim_id:'';
+  const p=r.progress,pr=$('#prog');
+  if(r.stage==='submitted'&&(r.claim_status==='queued'||r.claim_status==='processing')){pr.hidden=false;const pct=p&&p.total?Math.round(100*p.done/p.total):8;$('#pbar').style.width=pct+'%';$('#ptxt').textContent=(p&&p.step?p.step:'queued')+(p&&p.total?` ${p.done}/${p.total}`:'')}
+  else pr.hidden=true;
+  clearInterval(poll);poll=null;
+  if(r.stage==='submitted'&&r.claim_status!=='failed'){poll=setInterval(refresh,2500)}
+}
+async function refresh(){if(busy||!sid)return;try{const r=await fetch(`/api/intake/${sid}`);if(r.ok)render(await r.json())}catch(e){}}
+async function start(){
+  if(sid){const h=await fetch(`/api/intake/${sid}/history`);if(h.ok){(await h.json()).forEach(m=>add(m.role,m.text));const r=await fetch(`/api/intake/${sid}`);if(r.ok){const j=await r.json();j.messages=[];render(j);return}}}
+  const r=await fetch('/api/intake/start',{method:'POST'});const j=await r.json();sid=j.session_id;localStorage.setItem('starr_sid',sid);render(j)
+}
+const officerName=(localStorage.getItem('officer')||'').trim();
+if(officerName){$('#offBox').hidden=false;$('#offMode').checked=localStorage.getItem('starr_chat_officer')==='1'}
+$('#offMode').onchange=e=>{localStorage.setItem('starr_chat_officer',e.target.checked?'1':'0');$('#modeTxt').textContent=e.target.checked?'Officer assistant':'Claim assistant';add('bot',e.target.checked?'Officer mode: type a patient name or claim id (for example “Lalitha Bhatt”), then ask for status, prescription, receipts, fraud flags, calculation or audit.':'Back to the claimant claim assistant.')};
+if(localStorage.getItem('starr_chat_officer')==='1'&&officerName)$('#modeTxt').textContent='Officer assistant';
+let asid=localStorage.getItem('starr_asst');
+const linkify=t=>esc(t).replace(/(\/api\/claims\/[^\s<)]+)/g,'<a href="$1" target="_blank" rel="noopener">$1</a>');
+async function officerAsk(text){
+  add('me',text,[]);$('#t').value='';busy=true;$('#go').disabled=true;
+  const ty=document.createElement('div');ty.className='typing';ty.textContent='…';$('#log').appendChild(ty);
+  try{const r=await fetch('/api/assistant',{method:'POST',headers:{'content-type':'application/json','X-Officer':officerName},body:JSON.stringify({text,session_id:asid})});
+    ty.remove();const j=await r.json();
+    if(!r.ok){add('bot',j.detail||'The assistant could not answer that.');return}
+    asid=j.session_id;localStorage.setItem('starr_asst',asid);
+    const d=add('bot','');d.innerHTML=linkify(j.answer);
+    if(j.followups&&j.followups.length){$('#chips').innerHTML='';j.followups.forEach(f=>{const b=document.createElement('button');b.type='button';b.className='chip';b.textContent=f;b.onclick=()=>send(f);$('#chips').appendChild(b)})}
+  }catch(e){ty.remove();add('bot','I could not reach the server.')}
+  finally{busy=false;$('#go').disabled=false;$('#t').focus()}
+}
+async function send(text){
+  if(busy)return;text=(text??$('#t').value).trim();const files=staged.slice();
+  if(!text&&!files.length)return;
+  if($('#offMode').checked&&officerName&&!files.length){return officerAsk(text)}
+  busy=true;$('#go').disabled=true;add('me',text,files.map(f=>f.name));$('#t').value='';staged=[];stageUi();
+  const ty=document.createElement('div');ty.className='typing';ty.textContent=files.length?'Reading your documents…':'…';$('#log').appendChild(ty);
+  const fd=new FormData();fd.append('text',text);files.forEach(f=>fd.append('files',f));
+  try{
+    const r=await fetch(`/api/intake/${sid}/message`,{method:'POST',body:fd});
+    ty.remove();
+    if(r.status===404){localStorage.removeItem('starr_sid');sid=null;add('bot','That conversation expired. Starting a new one.');await start();return}
+    if(!r.ok){add('bot',r.status===429?'You are sending messages too quickly. Please wait a moment.':'Something went wrong on our side. Please try again.');return}
+    render(await r.json())
+  }catch(e){ty.remove();add('bot','I could not reach the server. Check your connection and try again.')}
+  finally{busy=false;$('#go').disabled=false;$('#t').focus()}
+}
+function stageUi(){$('#staged').innerHTML='';staged.forEach((f,i)=>{const s=document.createElement('span');s.className='file';s.innerHTML=`📄 ${esc(f.name)} <button type="button" aria-label="Remove">×</button>`;s.querySelector('button').onclick=()=>{staged.splice(i,1);stageUi()};$('#staged').appendChild(s)})}
+$('#attach').onclick=()=>$('#pick').click();
+$('#pick').onchange=e=>{staged.push(...e.target.files);e.target.value='';stageUi()};
+$('#f').onsubmit=e=>{e.preventDefault();send()};
+$('#t').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send()}});
+const c=$('#chat');['dragover','dragenter'].forEach(ev=>c.addEventListener(ev,e=>{e.preventDefault();c.classList.add('drop')}));
+['dragleave','drop'].forEach(ev=>c.addEventListener(ev,e=>{e.preventDefault();c.classList.remove('drop')}));
+c.addEventListener('drop',e=>{staged.push(...e.dataTransfer.files);stageUi()});
+document.addEventListener('paste',e=>{const fs=[...(e.clipboardData?.files||[])];if(fs.length){staged.push(...fs);stageUi()}});
+start();
+</script>
+</body>
+</html>

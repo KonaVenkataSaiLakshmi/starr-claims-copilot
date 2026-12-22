@@ -1,0 +1,223 @@
+"""Vercel readiness: database-backed object store, Azure OCR reader, polling-driven processing, no tesseract/pdftoppm/cv2 needed."""
+import json
+import os
+import shutil
+import time
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.db import Repo
+from app.storage import BlobNotFound, DbStore, make_store
+
+PACK = Path(os.getenv("CLAIMS_PACK", "/home/claude/work/pack"))
+
+
+def test_db_store_contract_on_both_backends(db_target, tmp_path):
+    store = DbStore()
+    repo = Repo(db_target, store)
+    store.bind(repo)
+    store.put_bytes("originals/a.pdf", b"%PDF-1 binary \x00\xff", "application/pdf")
+    assert store.get_bytes("originals/a.pdf") == b"%PDF-1 binary \x00\xff"
+    f = tmp_path / "x.png"
+    f.write_bytes(b"\x89PNG data")
+    store.put_file("thumbs/x.png", f)
+    out = tmp_path / "o" / "x.png"
+    store.get_to_file("thumbs/x.png", out)
+    assert out.read_bytes() == b"\x89PNG data"
+    store.put_bytes("originals/a.pdf", b"v2")                                  # overwrite, not duplicate
+    assert store.get_bytes("originals/a.pdf") == b"v2"
+    assert store.exists("thumbs/x.png") and not store.exists("thumbs/nope")
+    assert sorted(k for k, _, _ in store.iter("thumbs/")) == ["thumbs/x.png"]
+    assert store.delete("thumbs/x.png") and not store.exists("thumbs/x.png")
+    with pytest.raises(BlobNotFound):
+        store.get_bytes("nope")
+    with pytest.raises(ValueError):
+        store.put_bytes("../escape", b"x")
+    repo.close()
+
+
+def test_vercel_defaults(monkeypatch):
+    monkeypatch.setenv("VERCEL", "1")
+    for k in ("DATA_DIR", "BLOB_BACKEND", "RUN_WORKER", "DRIVE_ON_POLL", "DATABASE_URL"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("POSTGRES_URL", "postgres://u:p@h/db")
+    import importlib
+
+    import app.config as cfg
+    importlib.reload(cfg)
+    try:
+        s = cfg.Settings()
+        assert str(s.data_dir) == "/tmp/starr" and s.blob_backend == "db" and not s.run_worker and s.drive_on_poll
+        assert s.database_url == "postgresql://u:p@h/db" and s.use_blob_ocr_cache
+        assert isinstance(make_store(s), DbStore)
+    finally:
+        monkeypatch.delenv("VERCEL")
+        importlib.reload(cfg)
+
+
+@pytest.mark.parametrize("on_vercel", [True, False])
+def test_dotenv_is_ignored_on_vercel(tmp_path, on_vercel):
+    """A .env that slips into a deployment must not fill in variables missing from Vercel. Locally it is still read."""
+    import subprocess
+    import sys
+    (tmp_path / ".env").write_text("SOAP_PASSWORD=from-file\nBLOB_BACKEND=local\n")
+    env = {k: v for k, v in os.environ.items() if k not in ("VERCEL", "SOAP_PASSWORD", "BLOB_BACKEND")}
+    env["ENV_FILE"] = str(tmp_path / ".env")
+    if on_vercel:
+        env["VERCEL"] = "1"
+    out = subprocess.run([sys.executable, "-c", "from app.config import Settings; s = Settings(); print(s.soap_password or '-', s.blob_backend)"],
+                         cwd=Path(__file__).resolve().parents[1], env=env, capture_output=True, text=True, check=True).stdout.split()
+    assert out == (["-", "db"] if on_vercel else ["from-file", "local"])
+
+
+def test_health_names_missing_soap_settings(tmp_path):
+    from app.config import Settings
+    from app.main import create_app
+
+    def warnings(name, **soap):
+        s = Settings(data_dir=tmp_path / name, scratch_dir=tmp_path / name / "scratch", blob_dir=tmp_path / name / "blobs",
+                     database_url="", blob_backend="local", run_worker=False, **soap)
+        s.ensure_dirs()
+        return [w for w in TestClient(create_app(s, start_worker=False)).get("/health").json()["setup_warnings"] if "policy core" in w]
+
+    w = warnings("partial", soap_url="http://core.invalid", soap_user="u", soap_password="")
+    assert len(w) == 1 and "SOAP_PASSWORD" in w[0] and "SOAP_URL" not in w[0]
+    assert warnings("full", soap_url="http://core.invalid", soap_user="u", soap_password="p") == []
+
+
+AZURE_PAGE = {"status": "succeeded", "analyzeResult": {"pages": [{
+    "pageNumber": 1, "unit": "pixel", "width": 1000, "height": 1400,
+    "words": [{"content": "Room", "polygon": [], "confidence": 0.99, "span": {"offset": 0, "length": 4}},
+              {"content": "Rent", "polygon": [], "confidence": 0.95, "span": {"offset": 5, "length": 4}},
+              {"content": "13500", "polygon": [], "confidence": 0.90, "span": {"offset": 10, "length": 5}}],
+    "lines": [{"content": "Room Rent", "polygon": [100, 200, 300, 200, 300, 240, 100, 240], "spans": [{"offset": 0, "length": 9}]},
+              {"content": "13500", "polygon": [700, 200, 800, 202, 800, 240, 700, 238], "spans": [{"offset": 10, "length": 5}]},
+              {"content": "  ", "polygon": [0, 0, 1, 0, 1, 1, 0, 1], "spans": []}]}]}}
+
+
+def test_azure_result_becomes_ocr_lines():
+    from app.ocr import parse_azure
+    lines = parse_azure(AZURE_PAGE, 1000)
+    assert [ln.text for ln in lines] == ["Room Rent", "13500"]
+    assert lines[0].bbox == [100, 200, 200, 40] and 96 <= lines[0].conf <= 98 and lines[1].conf == 90.0
+    inch = json.loads(json.dumps(AZURE_PAGE))
+    inch["analyzeResult"]["pages"][0].update(unit="inch", width=10)
+    assert parse_azure(inch, 1000)[0].left == 10000                              # inch -> pixels by the page-width ratio
+
+
+class FakeHttp:
+    def __init__(self, posts, gets):
+        self.posts, self.gets, self.calls = list(posts), list(gets), []
+
+    def post(self, url, content=None, headers=None):
+        self.calls.append(("post", url, len(content)))
+        return self.posts.pop(0)
+
+    def get(self, url, headers=None):
+        self.calls.append(("get", url))
+        return self.gets.pop(0)
+
+
+class R:
+    def __init__(self, code, body=None, headers=None):
+        self.status_code, self._b, self.headers, self.text = code, body or {}, headers or {}, json.dumps(body or {})
+
+    def json(self):
+        return self._b
+
+
+def _png(tmp_path):
+    from PIL import Image
+    p = tmp_path / "p.png"
+    Image.new("RGB", (1000, 1400), "white").save(p)
+    return p
+
+
+def test_azure_read_retries_429_and_polls_until_done(tmp_path):
+    from app import ocr
+    ocr.ENGINE.update(name="azure", endpoint="https://x.cognitiveservices.azure.com", key="k")
+    try:
+        http = FakeHttp([R(429, headers={"retry-after": "1"}), R(202, headers={"operation-location": "https://x/op/1"})],
+                        [R(200, {"status": "running"}), R(200, AZURE_PAGE)])
+        waits = []
+        lines = ocr._azure_read(_png(tmp_path), 1000, http=http, sleep=waits.append)
+        assert [ln.text for ln in lines] == ["Room Rent", "13500"] and waits[0] == 1.0
+        assert "documentintelligence/documentModels/prebuilt-read:analyze" in http.calls[0][1]
+        with pytest.raises(RuntimeError, match="rejected"):
+            ocr._azure_read(_png(tmp_path), 1000, http=FakeHttp([R(401, {"error": "bad key"})], []), sleep=lambda s: None)
+    finally:
+        ocr.ENGINE.update(name="tesseract", endpoint="", key="")
+
+
+def test_pdf_renders_without_poppler(tmp_path, monkeypatch):
+    import app.ocr as ocr
+    monkeypatch.setattr(ocr.shutil, "which", lambda name: None)
+    pdfs = list((PACK / "claims").glob("*/*.pdf")) if PACK.exists() else []
+    if not pdfs:
+        pytest.skip("claims pack not available")
+    pages = ocr.render_pages(pdfs[0], tmp_path / "pg", 100)
+    assert pages and all(p.exists() and p.suffix == ".png" for p in pages)
+    assert ocr.render_one_page(pdfs[0], 1, tmp_path / "one", 100).exists()
+    from app.storage import jpeg_of
+    assert jpeg_of(pages[0])[:2] == b"\xff\xd8"                                  # JPEG via Pillow, no OpenCV
+
+
+@pytest.mark.skipif(not (PACK / "claims").exists(), reason="claims pack not available")
+def test_claim_is_processed_by_polling_with_no_worker(tmp_path, monkeypatch):
+    """The Vercel path: db blob store, no worker threads; the status poll itself runs the claim."""
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "d"))
+    monkeypatch.setenv("BLOB_BACKEND", "db")
+    monkeypatch.setenv("DRIVE_ON_POLL", "true")
+    monkeypatch.setenv("RUN_WORKER", "false")
+    monkeypatch.setenv("ENABLE_EVAL_API", "true")
+    monkeypatch.setenv("CORE_FALLBACK", "assume_eligible")
+    monkeypatch.setenv("OFFICER_TOKEN", "")
+    cache = Path(__file__).resolve().parents[1] / "data" / "ocr_cache"
+    if cache.exists():
+        shutil.copytree(cache, tmp_path / "d" / "ocr_cache")
+    monkeypatch.setenv("OCR_CACHE_BACKEND", "dir")
+    from app.config import Settings
+    from app.main import create_app
+    cid = "CLM004"
+    idx = {x["claim_id"]: x for x in json.load(open(PACK / "claims_index.json"))}[cid]
+    up = tmp_path / "d" / "uploads" / cid
+    up.mkdir(parents=True)
+    for f in idx["files"]:
+        shutil.copy(PACK / "claims" / cid / f, up / f)
+    app = create_app(Settings(), start_worker=False)
+    c = TestClient(app)                                                          # no `with`: the lifespan hook never runs
+    r = c.post("/api/eval/claims", json={"claim_id": cid, "policy_number": idx["policy_number"],
+                                         "files": [str(up / f) for f in idx["files"]], "network": False})
+    assert r.status_code == 200
+    path = r.json()["status_url"][r.json()["status_url"].index("/api"):]
+    t0 = time.time()
+    s = c.get(path).json()
+    while s["status"] not in ("ready", "failed") and time.time() - t0 < 120:
+        s = c.get(path).json()
+    assert s["status"] == "ready", s
+    assert set(s["result"]["fields"]) == {"patient_name", "admission_date", "discharge_date", "diagnosis", "total_billed"}
+    h = c.get("/health").json()
+    assert h["blobs"] == "db" and h["serverless"] is True and h["embedded_worker"] is False
+
+
+def test_azure_reread_crops_enlarges_and_filters_digits(tmp_path):
+    from app import ocr
+    from PIL import Image
+    img = tmp_path / "pg.png"
+    Image.new("RGB", (1000, 1400), "white").save(img)
+    page = ocr.OcrPage("pg.png", 1, str(img), 1000, 1400, [])
+    seen = []
+
+    def reader(path, w):
+        with Image.open(path) as im:
+            seen.append(im.size)
+        return [ocr.OcrLine("Total  Rs. 85,400/-", 0, 0, 10, 10, 90)]
+
+    ocr.ENGINE.update(name="azure")
+    try:
+        outs = ocr._azure_reread(page, [600, 800, 300, 40], (1.5, 2.0, 3.0, 4.0), 0.36, True, reader=reader)
+    finally:
+        ocr.ENGINE.update(name="tesseract")
+    assert outs == ["85,400", "85,400"] and len(seen) == 2 and seen[1][0] > seen[0][0] and min(seen[0]) >= 60

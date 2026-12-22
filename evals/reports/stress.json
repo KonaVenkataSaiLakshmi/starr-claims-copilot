@@ -1,0 +1,205 @@
+{
+ "claims": 23,
+ "passed": 23,
+ "groups": {
+  "blur": [
+   3,
+   3
+  ],
+  "rotate": [
+   3,
+   3
+  ],
+  "jpeg": [
+   3,
+   3
+  ],
+  "noise": [
+   3,
+   3
+  ],
+  "duplicate_bill": [
+   2,
+   2
+  ],
+  "total_mismatch": [
+   3,
+   3
+  ],
+  "name_mismatch": [
+   2,
+   2
+  ],
+  "age_mismatch": [
+   2,
+   2
+  ],
+  "impossible_dates": [
+   2,
+   2
+  ]
+ },
+ "fraudByFlag": {
+  "duplicate_bill": {
+   "caught": 2,
+   "missed": 0,
+   "falseAlarms": 0
+  },
+  "total_mismatch": {
+   "caught": 3,
+   "missed": 0,
+   "falseAlarms": 0
+  },
+  "name_age_mismatch": {
+   "caught": 4,
+   "missed": 0,
+   "falseAlarms": 0
+  },
+  "impossible_dates": {
+   "caught": 2,
+   "missed": 0,
+   "falseAlarms": 0
+  }
+ },
+ "results": [
+  {
+   "case": "S-blur-CLM001",
+   "group": "blur",
+   "ok": true,
+   "detail": "decision=approve/approve payable=51300/51300 wrong=[] flags=[]"
+  },
+  {
+   "case": "S-blur-CLM002",
+   "group": "blur",
+   "ok": true,
+   "detail": "decision=partial/partial payable=29900/29900 wrong=[] flags=[]"
+  },
+  {
+   "case": "S-blur-CLM003",
+   "group": "blur",
+   "ok": true,
+   "detail": "decision=partial/partial payable=83767/83767 wrong=[] flags=[]"
+  },
+  {
+   "case": "S-rotate-CLM004",
+   "group": "rotate",
+   "ok": true,
+   "detail": "decision=approve/approve payable=35700/35700 wrong=[] flags=[]"
+  },
+  {
+   "case": "S-rotate-CLM005",
+   "group": "rotate",
+   "ok": true,
+   "detail": "decision=partial/partial payable=33733/33733 wrong=[] flags=[]"
+  },
+  {
+   "case": "S-rotate-CLM006",
+   "group": "rotate",
+   "ok": true,
+   "detail": "decision=approve/approve payable=84400/84400 wrong=[] flags=[]"
+  },
+  {
+   "case": "S-jpeg-CLM007",
+   "group": "jpeg",
+   "ok": true,
+   "detail": "decision=approve/approve payable=83900/83900 wrong=[] flags=[]"
+  },
+  {
+   "case": "S-jpeg-CLM009",
+   "group": "jpeg",
+   "ok": true,
+   "detail": "decision=partial/partial payable=100080/100080 wrong=[] flags=[]"
+  },
+  {
+   "case": "S-jpeg-CLM010",
+   "group": "jpeg",
+   "ok": true,
+   "detail": "decision=partial/partial payable=44145/44145 wrong=[] flags=[]"
+  },
+  {
+   "case": "S-noise-CLM011",
+   "group": "noise",
+   "ok": true,
+   "detail": "decision=approve/approve payable=114500/114500 wrong=[] flags=[]"
+  },
+  {
+   "case": "S-noise-CLM012",
+   "group": "noise",
+   "ok": true,
+   "detail": "decision=partial/partial payable=40000/40000 wrong=[] flags=[]"
+  },
+  {
+   "case": "S-noise-CLM013",
+   "group": "noise",
+   "ok": true,
+   "detail": "decision=partial/partial payable=24000/24000 wrong=[] flags=[]"
+  },
+  {
+   "case": "S-dup-CLM019",
+   "group": "duplicate_bill",
+   "ok": true,
+   "detail": "flags=['duplicate_bill'] decision=query"
+  },
+  {
+   "case": "S-dup-CLM020",
+   "group": "duplicate_bill",
+   "ok": true,
+   "detail": "flags=['duplicate_bill'] decision=query"
+  },
+  {
+   "case": "S-tamper-CLM014",
+   "group": "total_mismatch",
+   "ok": true,
+   "detail": "flags=['total_mismatch'] decision=query"
+  },
+  {
+   "case": "S-tamper-CLM015",
+   "group": "total_mismatch",
+   "ok": true,
+   "detail": "flags=['total_mismatch'] decision=query"
+  },
+  {
+   "case": "S-tamper-CLM017",
+   "group": "total_mismatch",
+   "ok": true,
+   "detail": "flags=['total_mismatch'] decision=query"
+  },
+  {
+   "case": "S-name_mismatch-CLM014",
+   "group": "name_mismatch",
+   "ok": true,
+   "detail": "flags=['duplicate_bill', 'name_age_mismatch'] decision=query"
+  },
+  {
+   "case": "S-name_mismatch-CLM015",
+   "group": "name_mismatch",
+   "ok": true,
+   "detail": "flags=['duplicate_bill', 'name_age_mismatch'] decision=query"
+  },
+  {
+   "case": "S-age_mismatch-CLM015",
+   "group": "age_mismatch",
+   "ok": true,
+   "detail": "flags=['duplicate_bill', 'name_age_mismatch'] decision=query"
+  },
+  {
+   "case": "S-age_mismatch-CLM017",
+   "group": "age_mismatch",
+   "ok": true,
+   "detail": "flags=['duplicate_bill', 'name_age_mismatch'] decision=query"
+  },
+  {
+   "case": "S-impossible_dates-CLM017",
+   "group": "impossible_dates",
+   "ok": true,
+   "detail": "flags=['duplicate_bill', 'impossible_dates'] decision=query"
+  },
+  {
+   "case": "S-impossible_dates-CLM014",
+   "group": "impossible_dates",
+   "ok": true,
+   "detail": "flags=['duplicate_bill', 'impossible_dates'] decision=query"
+  }
+ ],
+ "rulesVersion": "2026-12-22.v1"
+}

@@ -1,0 +1,50 @@
+# Deploying on Vercel
+
+Vercel runs the API as a Python serverless function (`api/index.py`, region `bom1` = Mumbai). A function has no
+disk, no system binaries and no background threads, so four things differ from the self-hosted build:
+
+| Self-hosted | On Vercel |
+|---|---|
+| Tesseract + poppler | **Azure AI Document Intelligence** (`prebuilt-read`) for OCR; PDFs are rendered by `pypdfium2` |
+| Worker threads | **Polls run the work**: a status poll, the queue list or a claim page picks up queued claims and processes them inside that request (`DRIVE_ON_POLL`) |
+| Files on disk / S3 | Files live in the **same Postgres database** (`BLOB_BACKEND=db`) |
+| Local SQLite | **Postgres is required** (`DATABASE_URL` or `POSTGRES_URL`) |
+
+`requirements.txt` is the lean Vercel set (about 150 MB installed). `requirements-local.txt` adds OpenCV, Tesseract bindings and boto3 for Docker.
+
+## Steps
+
+1. **OCR** - in Azure create a *Document Intelligence* resource in **Central India**. Copy its endpoint and key. Use the S0 tier for real volume (the free tier allows 20 calls a minute and each page is one call).
+2. **Database** - add a Postgres database to the Vercel project (Marketplace: Neon, Supabase...), region Mumbai. Use the *pooled* connection string. The integration sets `POSTGRES_URL`; either name works.
+3. **Import the repository** in Vercel (framework preset: Other). Keep the detected settings.
+4. **Environment variables** (Production), all as secrets, none in the repo:
+
+   | Variable | Value |
+   |---|---|
+   | `AZURE_DI_ENDPOINT`, `AZURE_DI_KEY` | from step 1 (selects `OCR_ENGINE=azure` automatically) |
+   | `DATABASE_URL` or `POSTGRES_URL` | from step 2 |
+   | `ENABLE_EVAL_API` | `true` (turns on `POST /api/eval/claims`) |
+   | `SOAP_URL`, `SOAP_USER`, `SOAP_PASSWORD` | from the brief |
+   | `LLM_PROVIDER=anthropic`, `LLM_API_KEY` | optional; without them the rules still decide everything |
+   | `OFFICER_TOKEN` | optional |
+
+5. **Deploy**, then open `/health`. `setup_warnings` names anything missing (for example "no OCR engine on serverless"). `"database"` must say `postgresql`, `"blobs"` must say `db`, `"ocr_engine"` must say `azure`.
+6. Send one claim through the hook with the production URL and poll its `status_url` until it says `ready`.
+
+A variable changed later takes effect after a redeploy.
+
+## How a claim runs
+
+`POST /api/eval/claims` downloads the files, stores them in the database and queues the claim, then returns the `status_url`.
+Each `GET` of the status URL leases the oldest runnable claims and processes them before answering (it starts no new claim after
+`DRIVE_BUDGET_S`, default 20 s; a claim already started always finishes, up to the 300 s function limit). Leases last 330 s, so a request that is killed hands its claim to the next poll. Several polls at once are safe: each job is leased exactly once.
+
+If nobody polls, nothing runs. For unattended processing add a Vercel Cron job (Pro plan allows every minute) that GETs `/api/claims`.
+
+## Limits to know
+
+- **Request size**: Vercel caps a request body at 4.5 MB. The hook is unaffected (it passes URLs). In the workbench upload, send large scans one file at a time.
+- **Word / Excel files** in the claimant chat need LibreOffice, which Vercel does not have: the chat asks for a PDF or photo instead.
+- **Re-reads**: when a bill's lines disagree with its printed total, the same independent re-read runs with Azure on a cropped line (two extra calls) instead of the local OpenCV path.
+- **Accuracy**: the 20/20 gold result was measured with local Tesseract. With Azure it must be re-measured: set the three Azure/OCR variables and run `python evals/run_evals.py --pack <claims pack>`.
+- **Data residency**: Azure Central India, Vercel `bom1` and an India-region database keep claim data in India. The optional LLM is a separate decision: point `LLM_BASE_URL` at an in-region endpoint or leave `LLM_PROVIDER=none`.

@@ -1,0 +1,1293 @@
+{
+ "generated_from": "pack",
+ "policies": {
+  "STH2400074": {
+   "policy_number": "STH2400074",
+   "claims": [
+    {
+     "claim_id": "CLM001",
+     "status": "ready",
+     "files": 5,
+     "patient": "Geeta Menon",
+     "admission": "2026-11-21",
+     "discharge": "2026-11-27",
+     "diagnosis": "Dengue fever",
+     "billed": 51950
+    }
+   ],
+   "patients": [
+    "Geeta Menon"
+   ],
+   "plan": "Starr Smart Health",
+   "sum_insured": 500000,
+   "date_of_birth": "1974-03-09",
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2401147": {
+   "policy_number": "STH2401147",
+   "claims": [
+    {
+     "claim_id": "CLM002",
+     "status": "ready",
+     "files": 5,
+     "patient": "Dinesh Naidu",
+     "admission": "2026-10-02",
+     "discharge": "2026-10-04",
+     "diagnosis": "Pneumonia",
+     "billed": 32900
+    }
+   ],
+   "patients": [
+    "Dinesh Naidu"
+   ],
+   "plan": "Starr Smart Health",
+   "sum_insured": 300000,
+   "date_of_birth": "1985-12-10",
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2402405": {
+   "policy_number": "STH2402405",
+   "claims": [
+    {
+     "claim_id": "CLM003",
+     "status": "ready",
+     "files": 5,
+     "patient": "Venkat Pillai",
+     "admission": "2026-11-21",
+     "discharge": "2026-11-27",
+     "diagnosis": "Dengue fever",
+     "billed": 139300
+    }
+   ],
+   "patients": [
+    "Venkat Pillai"
+   ],
+   "plan": "Starr Smart Health",
+   "sum_insured": 1000000,
+   "date_of_birth": "1976-04-23",
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2400222": {
+   "policy_number": "STH2400222",
+   "claims": [
+    {
+     "claim_id": "CLM004",
+     "status": "ready",
+     "files": 4,
+     "patient": "Lalitha Bhatt",
+     "admission": "2026-10-04",
+     "discharge": "2026-10-07",
+     "diagnosis": "Typhoid fever",
+     "billed": 35950
+    },
+    {
+     "claim_id": "CLM032",
+     "status": "ready",
+     "files": 6,
+     "patient": "Lalitha Bhatt",
+     "admission": "2026-10-04",
+     "discharge": "2026-10-07",
+     "diagnosis": "Typhoid fever",
+     "billed": 35950
+    }
+   ],
+   "patients": [
+    "Lalitha Bhatt"
+   ],
+   "plan": "Starr Family Floater",
+   "sum_insured": 1000000,
+   "date_of_birth": "1988-01-10",
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2402479": {
+   "policy_number": "STH2402479",
+   "claims": [
+    {
+     "claim_id": "CLM005",
+     "status": "ready",
+     "files": 4,
+     "patient": "Mohan Joshi",
+     "admission": "2026-10-04",
+     "discharge": "2026-10-07",
+     "diagnosis": "Pneumonia",
+     "billed": 53200
+    }
+   ],
+   "patients": [
+    "Mohan Joshi"
+   ],
+   "plan": "Starr Family Floater",
+   "sum_insured": 500000,
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2402516": {
+   "policy_number": "STH2402516",
+   "claims": [
+    {
+     "claim_id": "CLM006",
+     "status": "ready",
+     "files": 4,
+     "patient": "Anita Iyer",
+     "admission": "2026-11-05",
+     "discharge": "2026-11-07",
+     "diagnosis": "Acute appendicitis",
+     "billed": 85600
+    }
+   ],
+   "patients": [
+    "Anita Iyer"
+   ],
+   "plan": "Starr Family Floater",
+   "sum_insured": 300000,
+   "date_of_birth": "1966-08-02",
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2401221": {
+   "policy_number": "STH2401221",
+   "claims": [
+    {
+     "claim_id": "CLM007",
+     "status": "ready",
+     "files": 5,
+     "patient": "Naveen Iyer",
+     "admission": "2026-10-14",
+     "discharge": "2026-10-20",
+     "diagnosis": "Pneumonia",
+     "billed": 84900
+    }
+   ],
+   "patients": [
+    "Naveen Iyer"
+   ],
+   "plan": "Starr Family Floater",
+   "sum_insured": 300000,
+   "date_of_birth": "1970-06-13",
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2402072": {
+   "policy_number": "STH2402072",
+   "claims": [
+    {
+     "claim_id": "CLM008",
+     "status": "ready",
+     "files": 4,
+     "patient": "Arvind Rao",
+     "admission": "2026-11-17",
+     "discharge": "2026-11-22",
+     "diagnosis": "Dengue fever",
+     "billed": 57250
+    }
+   ],
+   "patients": [
+    "Arvind Rao"
+   ],
+   "plan": "Starr Smart Health",
+   "sum_insured": 500000,
+   "date_of_birth": "1991-05-16",
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2400555": {
+   "policy_number": "STH2400555",
+   "claims": [
+    {
+     "claim_id": "CLM009",
+     "status": "ready",
+     "files": 5,
+     "patient": "Arvind Chauhan",
+     "admission": "2026-10-22",
+     "discharge": "2026-10-28",
+     "diagnosis": "Fracture of radius",
+     "billed": 125700
+    }
+   ],
+   "patients": [
+    "Arvind Chauhan"
+   ],
+   "plan": "Starr Senior Care",
+   "sum_insured": 500000,
+   "date_of_birth": "1963-01-08",
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2402960": {
+   "policy_number": "STH2402960",
+   "claims": [
+    {
+     "claim_id": "CLM010",
+     "status": "ready",
+     "files": 4,
+     "patient": "Anita Das",
+     "admission": "2026-10-14",
+     "discharge": "2026-10-18",
+     "diagnosis": "Typhoid fever",
+     "billed": 68100
+    }
+   ],
+   "patients": [
+    "Anita Das"
+   ],
+   "plan": "Starr Family Floater",
+   "sum_insured": 300000,
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2401776": {
+   "policy_number": "STH2401776",
+   "claims": [
+    {
+     "claim_id": "CLM011",
+     "status": "ready",
+     "files": 5,
+     "patient": "Shobha Kulkarni",
+     "admission": "2026-10-25",
+     "discharge": "2026-10-28",
+     "diagnosis": "Acute appendicitis",
+     "billed": 114750
+    }
+   ],
+   "patients": [
+    "Shobha Kulkarni"
+   ],
+   "plan": "Starr Smart Health",
+   "sum_insured": 1000000,
+   "date_of_birth": "1968-04-12",
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2401961": {
+   "policy_number": "STH2401961",
+   "claims": [
+    {
+     "claim_id": "CLM012",
+     "status": "ready",
+     "files": 5,
+     "patient": "Prakash Bhatt",
+     "admission": "2026-10-08",
+     "discharge": "2026-10-09",
+     "diagnosis": "Cataract",
+     "billed": 107800
+    }
+   ],
+   "patients": [
+    "Prakash Bhatt"
+   ],
+   "plan": "Starr Smart Health",
+   "sum_insured": 300000,
+   "date_of_birth": "1980-02-03",
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2401702": {
+   "policy_number": "STH2401702",
+   "claims": [
+    {
+     "claim_id": "CLM013",
+     "status": "ready",
+     "files": 5,
+     "patient": "Naveen Joshi",
+     "admission": "2026-11-15",
+     "discharge": "2026-11-16",
+     "diagnosis": "Cataract",
+     "billed": 84500
+    }
+   ],
+   "patients": [
+    "Naveen Joshi"
+   ],
+   "plan": "Starr Senior Care",
+   "sum_insured": 300000,
+   "date_of_birth": "1951-02-22",
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2400962": {
+   "policy_number": "STH2400962",
+   "claims": [
+    {
+     "claim_id": "CLM014",
+     "status": "ready",
+     "files": 4,
+     "patient": "Geeta Saxena",
+     "admission": "2026-11-21",
+     "discharge": "2026-11-27",
+     "diagnosis": "Pneumonia",
+     "billed": 70500
+    }
+   ],
+   "patients": [
+    "Geeta Saxena"
+   ],
+   "plan": "Starr Senior Care",
+   "sum_insured": 1000000,
+   "date_of_birth": "1955-01-08",
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2400518": {
+   "policy_number": "STH2400518",
+   "claims": [
+    {
+     "claim_id": "CLM015",
+     "status": "ready",
+     "files": 5,
+     "patient": "Kavita Saxena",
+     "admission": "2026-11-24",
+     "discharge": "2026-11-28",
+     "diagnosis": "Dengue fever",
+     "billed": 97000
+    }
+   ],
+   "patients": [
+    "Kavita Saxena"
+   ],
+   "plan": "Starr Smart Health",
+   "sum_insured": 1000000,
+   "date_of_birth": "1985-05-25",
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2402368": {
+   "policy_number": "STH2402368",
+   "claims": [
+    {
+     "claim_id": "CLM016",
+     "status": "ready",
+     "files": 4,
+     "patient": "Anita Bhatt",
+     "admission": "2026-10-16",
+     "discharge": "2026-10-17",
+     "diagnosis": "Cataract",
+     "billed": 139250
+    }
+   ],
+   "patients": [
+    "Anita Bhatt"
+   ],
+   "plan": "Starr Smart Health",
+   "sum_insured": 1000000,
+   "date_of_birth": "1967-10-08",
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2402775": {
+   "policy_number": "STH2402775",
+   "claims": [
+    {
+     "claim_id": "CLM017",
+     "status": "ready",
+     "files": 4,
+     "patient": "Prakash Saxena",
+     "admission": "2026-10-31",
+     "discharge": "2026-11-03",
+     "diagnosis": "Fracture of radius",
+     "billed": 133450
+    }
+   ],
+   "patients": [
+    "Prakash Saxena"
+   ],
+   "plan": "Starr Smart Health",
+   "sum_insured": 500000,
+   "date_of_birth": "1968-08-22",
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2400814": {
+   "policy_number": "STH2400814",
+   "claims": [
+    {
+     "claim_id": "CLM018",
+     "status": "ready",
+     "files": 4,
+     "patient": "Lalitha Joshi",
+     "admission": "2026-11-19",
+     "discharge": "2026-11-20",
+     "diagnosis": "Cataract",
+     "billed": 110300
+    }
+   ],
+   "patients": [
+    "Lalitha Joshi"
+   ],
+   "plan": "Starr Senior Care",
+   "sum_insured": 1000000,
+   "date_of_birth": "1958-05-13",
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2401591": {
+   "policy_number": "STH2401591",
+   "claims": [
+    {
+     "claim_id": "CLM019",
+     "status": "ready",
+     "files": 6,
+     "patient": "Anita Joshi",
+     "admission": "2026-11-15",
+     "discharge": "2026-11-17",
+     "diagnosis": "Pneumonia",
+     "billed": 45150
+    }
+   ],
+   "patients": [
+    "Anita Joshi"
+   ],
+   "plan": "Starr Family Floater",
+   "sum_insured": 1000000,
+   "date_of_birth": "1976-11-08",
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2401443": {
+   "policy_number": "STH2401443",
+   "claims": [
+    {
+     "claim_id": "CLM020",
+     "status": "ready",
+     "files": 5,
+     "patient": "Naveen Das",
+     "admission": "2026-11-02",
+     "discharge": "2026-11-03",
+     "diagnosis": "Cataract",
+     "billed": 97000
+    }
+   ],
+   "patients": [
+    "Naveen Das"
+   ],
+   "plan": "Starr Family Floater",
+   "sum_insured": 300000,
+   "date_of_birth": "1966-05-17",
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2402627": {
+   "policy_number": "STH2402627",
+   "claims": [
+    {
+     "claim_id": "CLM021",
+     "status": "ready",
+     "files": 5,
+     "patient": "Naveen Menon",
+     "admission": "2026-11-07",
+     "discharge": "2026-11-11",
+     "diagnosis": "Fracture of radius",
+     "billed": 143800
+    },
+    {
+     "claim_id": "CLM056",
+     "status": "ready",
+     "files": 5,
+     "patient": "Naveen Menon",
+     "admission": "2026-11-07",
+     "discharge": "2026-11-11",
+     "diagnosis": "Fracture of radius",
+     "billed": 143800
+    }
+   ],
+   "patients": [
+    "Naveen Menon"
+   ],
+   "plan": "Starr Smart Health",
+   "sum_insured": 300000,
+   "date_of_birth": "1983-10-12",
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2402183": {
+   "policy_number": "STH2402183",
+   "claims": [
+    {
+     "claim_id": "CLM022",
+     "status": "ready",
+     "files": 5,
+     "patient": "Ramesh Iyer",
+     "admission": "2026-11-05",
+     "discharge": "2026-11-11",
+     "diagnosis": "Typhoid fever",
+     "billed": 97400
+    }
+   ],
+   "patients": [
+    "Ramesh Iyer"
+   ],
+   "plan": "Starr Smart Health",
+   "sum_insured": 1000000,
+   "date_of_birth": "1974-08-28",
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2401332": {
+   "policy_number": "STH2401332",
+   "claims": [
+    {
+     "claim_id": "CLM023",
+     "status": "ready",
+     "files": 4,
+     "patient": "Rekha Bhatt",
+     "admission": "2026-10-05",
+     "discharge": "2026-10-09",
+     "diagnosis": "Typhoid fever",
+     "billed": 38000
+    }
+   ],
+   "patients": [
+    "Rekha Bhatt"
+   ],
+   "plan": "Starr Smart Health",
+   "sum_insured": 300000,
+   "date_of_birth": "1975-03-24",
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2400111": {
+   "policy_number": "STH2400111",
+   "claims": [
+    {
+     "claim_id": "CLM024",
+     "status": "ready",
+     "files": 5,
+     "patient": "Mohan Pillai",
+     "admission": "2026-10-06",
+     "discharge": "2026-10-10",
+     "diagnosis": "Acute appendicitis",
+     "billed": 110700
+    }
+   ],
+   "patients": [
+    "Mohan Pillai"
+   ],
+   "plan": "Starr Smart Health",
+   "sum_insured": 1000000,
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2400851": {
+   "policy_number": "STH2400851",
+   "claims": [
+    {
+     "claim_id": "CLM025",
+     "status": "ready",
+     "files": 5,
+     "patient": "Arvind Naidu",
+     "admission": "2026-11-17",
+     "discharge": "2026-11-23",
+     "diagnosis": "Dengue fever",
+     "billed": 56750
+    }
+   ],
+   "patients": [
+    "Arvind Naidu"
+   ],
+   "plan": "Starr Senior Care",
+   "sum_insured": 1000000,
+   "date_of_birth": "1958-04-16",
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2401369": {
+   "policy_number": "STH2401369",
+   "claims": [
+    {
+     "claim_id": "CLM026",
+     "status": "ready",
+     "files": 5,
+     "patient": "Naveen Menon",
+     "admission": "2026-10-11",
+     "discharge": "2026-10-14",
+     "diagnosis": "Kidney stones",
+     "billed": 98900
+    }
+   ],
+   "patients": [
+    "Naveen Menon"
+   ],
+   "plan": "Starr Family Floater",
+   "sum_insured": 500000,
+   "date_of_birth": "1969-03-25",
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2401998": {
+   "policy_number": "STH2401998",
+   "claims": [
+    {
+     "claim_id": "CLM027",
+     "status": "ready",
+     "files": 4,
+     "patient": "Lalitha Saxena",
+     "admission": "2026-10-11",
+     "discharge": "2026-10-12",
+     "diagnosis": "Cataract",
+     "billed": 110000
+    }
+   ],
+   "patients": [
+    "Lalitha Saxena"
+   ],
+   "plan": "Starr Smart Health",
+   "sum_insured": 500000,
+   "date_of_birth": "1980-05-12",
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2401924": {
+   "policy_number": "STH2401924",
+   "claims": [
+    {
+     "claim_id": "CLM028",
+     "status": "ready",
+     "files": 5,
+     "patient": "Arvind Menon",
+     "admission": "2026-10-30",
+     "discharge": "2026-10-31",
+     "diagnosis": "Cataract",
+     "billed": 103700
+    }
+   ],
+   "patients": [
+    "Arvind Menon"
+   ],
+   "plan": "Starr Family Floater",
+   "sum_insured": 500000,
+   "date_of_birth": "1987-05-05",
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2402109": {
+   "policy_number": "STH2402109",
+   "claims": [
+    {
+     "claim_id": "CLM029",
+     "status": "ready",
+     "files": 5,
+     "patient": "Geeta Das",
+     "admission": "2026-10-23",
+     "discharge": "2026-10-26",
+     "diagnosis": "Kidney stones",
+     "billed": 107000
+    }
+   ],
+   "patients": [
+    "Geeta Das"
+   ],
+   "plan": "Starr Smart Health",
+   "sum_insured": 1000000,
+   "date_of_birth": "1984-08-12",
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2402442": {
+   "policy_number": "STH2402442",
+   "claims": [
+    {
+     "claim_id": "CLM030",
+     "status": "ready",
+     "files": 5,
+     "patient": "Rekha Pillai",
+     "admission": "2026-11-23",
+     "discharge": "2026-11-24",
+     "diagnosis": "Cataract",
+     "billed": 103000
+    }
+   ],
+   "patients": [
+    "Rekha Pillai"
+   ],
+   "plan": "Starr Senior Care",
+   "sum_insured": 300000,
+   "date_of_birth": "1951-07-25",
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2401665": {
+   "policy_number": "STH2401665",
+   "claims": [
+    {
+     "claim_id": "CLM031",
+     "status": "ready",
+     "files": 5,
+     "patient": "Mohan Das",
+     "admission": "2026-10-15",
+     "discharge": "2026-10-20",
+     "diagnosis": "Kidney stones",
+     "billed": 107400
+    }
+   ],
+   "patients": [
+    "Mohan Das"
+   ],
+   "plan": "Starr Senior Care",
+   "sum_insured": 300000,
+   "date_of_birth": "1963-12-04",
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2402220": {
+   "policy_number": "STH2402220",
+   "claims": [
+    {
+     "claim_id": "CLM033",
+     "status": "ready",
+     "files": 5,
+     "patient": "Rekha Naidu",
+     "admission": "2026-11-08",
+     "discharge": "2026-11-13",
+     "diagnosis": "Inguinal hernia",
+     "billed": 126800
+    }
+   ],
+   "patients": [
+    "Rekha Naidu"
+   ],
+   "plan": "Starr Smart Health",
+   "sum_insured": 500000,
+   "date_of_birth": "1972-02-12",
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2401110": {
+   "policy_number": "STH2401110",
+   "claims": [
+    {
+     "claim_id": "CLM034",
+     "status": "ready",
+     "files": 5,
+     "patient": "Geeta Chauhan",
+     "admission": "2026-10-06",
+     "discharge": "2026-10-11",
+     "diagnosis": "Typhoid fever",
+     "billed": 52850
+    }
+   ],
+   "patients": [
+    "Geeta Chauhan"
+   ],
+   "plan": "Starr Smart Health",
+   "sum_insured": 300000,
+   "date_of_birth": "1971-04-12",
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2403219": {
+   "policy_number": "STH2403219",
+   "claims": [
+    {
+     "claim_id": "CLM035",
+     "status": "ready",
+     "files": 5,
+     "patient": "Venkat Iyer",
+     "admission": "2026-11-10",
+     "discharge": "2026-11-16",
+     "diagnosis": "Inguinal hernia",
+     "billed": 143350
+    }
+   ],
+   "patients": [
+    "Venkat Iyer"
+   ],
+   "plan": "Starr Senior Care",
+   "sum_insured": 300000,
+   "date_of_birth": "1956-02-14",
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2400740": {
+   "policy_number": "STH2400740",
+   "claims": [
+    {
+     "claim_id": "CLM036",
+     "status": "ready",
+     "files": 5,
+     "patient": "Prakash Bhatt",
+     "admission": "2026-10-06",
+     "discharge": "2026-10-08",
+     "diagnosis": "Kidney stones",
+     "billed": 95750
+    }
+   ],
+   "patients": [
+    "Prakash Bhatt"
+   ],
+   "plan": "Starr Smart Health",
+   "sum_insured": 300000,
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2402923": {
+   "policy_number": "STH2402923",
+   "claims": [
+    {
+     "claim_id": "CLM037",
+     "status": "ready",
+     "files": 4,
+     "patient": "Naveen Menon",
+     "admission": "2026-11-10",
+     "discharge": "2026-11-15",
+     "diagnosis": "Inguinal hernia",
+     "billed": 76550
+    }
+   ],
+   "patients": [
+    "Naveen Menon"
+   ],
+   "plan": "Starr Smart Health",
+   "sum_insured": 300000,
+   "date_of_birth": "1980-08-15",
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2402849": {
+   "policy_number": "STH2402849",
+   "claims": [
+    {
+     "claim_id": "CLM038",
+     "status": "ready",
+     "files": 5,
+     "patient": "Mohan Agarwal",
+     "admission": "2026-10-15",
+     "discharge": "2026-10-16",
+     "diagnosis": "Cataract",
+     "billed": 117900
+    }
+   ],
+   "patients": [
+    "Mohan Agarwal"
+   ],
+   "plan": "Starr Senior Care",
+   "sum_insured": 500000,
+   "date_of_birth": "1961-01-18",
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2402035": {
+   "policy_number": "STH2402035",
+   "claims": [
+    {
+     "claim_id": "CLM039",
+     "status": "ready",
+     "files": 4,
+     "patient": "Lalitha Chauhan",
+     "admission": "2026-11-25",
+     "discharge": "2026-11-30",
+     "diagnosis": "Fracture of radius",
+     "billed": 124600
+    }
+   ],
+   "patients": [
+    "Lalitha Chauhan"
+   ],
+   "plan": "Starr Smart Health",
+   "sum_insured": 300000,
+   "date_of_birth": "1998-03-24",
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2402590": {
+   "policy_number": "STH2402590",
+   "claims": [
+    {
+     "claim_id": "CLM040",
+     "status": "ready",
+     "files": 5,
+     "patient": "Prakash Pillai",
+     "admission": "2026-11-25",
+     "discharge": "2026-11-26",
+     "diagnosis": "Cataract",
+     "billed": 114200
+    }
+   ],
+   "patients": [
+    "Prakash Pillai"
+   ],
+   "plan": "Starr Senior Care",
+   "sum_insured": 300000,
+   "date_of_birth": "1962-02-07",
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2400185": {
+   "policy_number": "STH2400185",
+   "claims": [
+    {
+     "claim_id": "CLM041",
+     "status": "ready",
+     "files": 4,
+     "patient": "Rekha Menon",
+     "admission": "2026-11-01",
+     "discharge": "2026-11-04",
+     "diagnosis": "Kidney stones",
+     "billed": 81700
+    }
+   ],
+   "patients": [
+    "Rekha Menon"
+   ],
+   "plan": "Starr Smart Health",
+   "sum_insured": 500000,
+   "date_of_birth": "1995-01-09",
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2403182": {
+   "policy_number": "STH2403182",
+   "claims": [
+    {
+     "claim_id": "CLM042",
+     "status": "ready",
+     "files": 5,
+     "patient": "Dinesh Naidu",
+     "admission": "2026-11-16",
+     "discharge": "2026-11-21",
+     "diagnosis": "Inguinal hernia",
+     "billed": 108450
+    }
+   ],
+   "patients": [
+    "Dinesh Naidu"
+   ],
+   "plan": "Starr Smart Health",
+   "sum_insured": 500000,
+   "date_of_birth": "2000-10-21",
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2400925": {
+   "policy_number": "STH2400925",
+   "claims": [
+    {
+     "claim_id": "CLM043",
+     "status": "ready",
+     "files": 6,
+     "patient": "Rekha Kulkarni",
+     "admission": "2026-11-23",
+     "discharge": "2026-11-24",
+     "diagnosis": "Cataract",
+     "billed": 96400.9
+    }
+   ],
+   "patients": [
+    "Rekha Kulkarni"
+   ],
+   "plan": "Starr Senior Care",
+   "sum_insured": 500000,
+   "date_of_birth": "1964-07-26",
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2400666": {
+   "policy_number": "STH2400666",
+   "claims": [
+    {
+     "claim_id": "CLM044",
+     "status": "ready",
+     "files": 6,
+     "patient": "Venkat Pillai",
+     "admission": "2026-10-18",
+     "discharge": "2026-10-22",
+     "diagnosis": "Typhoid fever",
+     "billed": 88400
+    }
+   ],
+   "patients": [
+    "Venkat Pillai"
+   ],
+   "plan": "Starr Smart Health",
+   "sum_insured": 1000000,
+   "date_of_birth": "1974-07-12",
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2400888": {
+   "policy_number": "STH2400888",
+   "claims": [
+    {
+     "claim_id": "CLM045",
+     "status": "ready",
+     "files": 5,
+     "patient": "Venkat Iyer",
+     "admission": "2026-11-03",
+     "discharge": "2026-11-07",
+     "diagnosis": "Kidney stones",
+     "billed": 123300
+    }
+   ],
+   "patients": [
+    "Venkat Iyer"
+   ],
+   "plan": "Starr Smart Health",
+   "sum_insured": 1000000,
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2400481": {
+   "policy_number": "STH2400481",
+   "claims": [
+    {
+     "claim_id": "CLM046",
+     "status": "ready",
+     "files": 5,
+     "patient": "Arvind Saxena",
+     "admission": "2026-10-03",
+     "discharge": "2026-10-04",
+     "diagnosis": "Cataract",
+     "billed": 106700
+    }
+   ],
+   "patients": [
+    "Arvind Saxena"
+   ],
+   "plan": "Starr Senior Care",
+   "sum_insured": 500000,
+   "date_of_birth": "1952-09-07",
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2403293": {
+   "policy_number": "STH2403293",
+   "claims": [
+    {
+     "claim_id": "CLM047",
+     "status": "ready",
+     "files": 5,
+     "patient": "Prakash Agarwal",
+     "admission": "2026-11-07",
+     "discharge": "2026-11-11",
+     "diagnosis": "Pneumonia",
+     "billed": 74050
+    }
+   ],
+   "patients": [
+    "Prakash Agarwal"
+   ],
+   "plan": "Starr Smart Health",
+   "sum_insured": 1000000,
+   "date_of_birth": "1968-12-11",
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2402257": {
+   "policy_number": "STH2402257",
+   "claims": [
+    {
+     "claim_id": "CLM048",
+     "status": "ready",
+     "files": 5,
+     "patient": "Lalitha Agarwal",
+     "admission": "2026-10-03",
+     "discharge": "2026-10-07",
+     "diagnosis": "Pneumonia",
+     "billed": 46350
+    }
+   ],
+   "patients": [
+    "Lalitha Agarwal"
+   ],
+   "plan": "Starr Smart Health",
+   "sum_insured": 500000,
+   "date_of_birth": "1995-04-11",
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2401036": {
+   "policy_number": "STH2401036",
+   "claims": [
+    {
+     "claim_id": "CLM049",
+     "status": "ready",
+     "files": 5,
+     "patient": "Ramesh Pillai",
+     "admission": "2026-11-18",
+     "discharge": "2026-11-19",
+     "diagnosis": "Cataract",
+     "billed": 109100
+    }
+   ],
+   "patients": [
+    "Ramesh Pillai"
+   ],
+   "plan": "Starr Senior Care",
+   "sum_insured": 300000,
+   "date_of_birth": "1965-09-25",
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2402664": {
+   "policy_number": "STH2402664",
+   "claims": [
+    {
+     "claim_id": "CLM050",
+     "status": "ready",
+     "files": 4,
+     "patient": "Arvind Kulkarni",
+     "admission": "2026-11-02",
+     "discharge": "2026-11-07",
+     "diagnosis": "Typhoid fever",
+     "billed": 46600
+    }
+   ],
+   "patients": [
+    "Arvind Kulkarni"
+   ],
+   "plan": "Starr Senior Care",
+   "sum_insured": 500000,
+   "date_of_birth": "1955-04-03",
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2400259": {
+   "policy_number": "STH2400259",
+   "claims": [
+    {
+     "claim_id": "CLM051",
+     "status": "ready",
+     "files": 4,
+     "patient": "Venkat Das",
+     "admission": "2026-11-13",
+     "discharge": "2026-11-14",
+     "diagnosis": "Cataract",
+     "billed": 103600
+    }
+   ],
+   "patients": [
+    "Venkat Das"
+   ],
+   "plan": "Starr Senior Care",
+   "sum_insured": 1000000,
+   "date_of_birth": "1961-01-22",
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2401295": {
+   "policy_number": "STH2401295",
+   "claims": [
+    {
+     "claim_id": "CLM052",
+     "status": "ready",
+     "files": 5,
+     "patient": "Prakash Menon",
+     "admission": "2026-11-16",
+     "discharge": "2026-11-21",
+     "diagnosis": "Pneumonia",
+     "billed": 66700
+    }
+   ],
+   "patients": [
+    "Prakash Menon"
+   ],
+   "plan": "Starr Smart Health",
+   "sum_insured": 500000,
+   "date_of_birth": "2002-01-07",
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2400407": {
+   "policy_number": "STH2400407",
+   "claims": [
+    {
+     "claim_id": "CLM053",
+     "status": "ready",
+     "files": 5,
+     "patient": "Sunita Pillai",
+     "admission": "2026-10-04",
+     "discharge": "2026-10-06",
+     "diagnosis": "Kidney stones",
+     "billed": 87450
+    }
+   ],
+   "patients": [
+    "Sunita Pillai"
+   ],
+   "plan": "Starr Smart Health",
+   "sum_insured": 300000,
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2400777": {
+   "policy_number": "STH2400777",
+   "claims": [
+    {
+     "claim_id": "CLM054",
+     "status": "ready",
+     "files": 5,
+     "patient": "Anita Menon",
+     "admission": "2026-11-07",
+     "discharge": "2026-11-11",
+     "diagnosis": "Pneumonia",
+     "billed": 72900
+    }
+   ],
+   "patients": [
+    "Anita Menon"
+   ],
+   "plan": "Starr Family Floater",
+   "sum_insured": 500000,
+   "date_of_birth": "1989-03-09",
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2400703": {
+   "policy_number": "STH2400703",
+   "claims": [
+    {
+     "claim_id": "CLM055",
+     "status": "ready",
+     "files": 4,
+     "patient": "Venkat Menon",
+     "admission": "2026-10-04",
+     "discharge": "2026-10-10",
+     "diagnosis": "Inguinal hernia",
+     "billed": 108900
+    }
+   ],
+   "patients": [
+    "Venkat Menon"
+   ],
+   "plan": "Starr Family Floater",
+   "sum_insured": 500000,
+   "date_of_birth": "1980-09-17",
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2401480": {
+   "policy_number": "STH2401480",
+   "claims": [
+    {
+     "claim_id": "CLM057",
+     "status": "ready",
+     "files": 5,
+     "patient": "Kavita Agarwal",
+     "admission": "2026-10-21",
+     "discharge": "2026-10-27",
+     "diagnosis": "Acute appendicitis",
+     "billed": 96900
+    }
+   ],
+   "patients": [
+    "Kavita Agarwal"
+   ],
+   "plan": "Starr Smart Health",
+   "sum_insured": 500000,
+   "date_of_birth": "1990-05-09",
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2402886": {
+   "policy_number": "STH2402886",
+   "claims": [
+    {
+     "claim_id": "CLM058",
+     "status": "ready",
+     "files": 4,
+     "patient": "Usha Joshi",
+     "admission": "2026-10-06",
+     "discharge": "2026-10-09",
+     "diagnosis": "Fracture of radius",
+     "billed": 131400
+    }
+   ],
+   "patients": [
+    "Usha Joshi"
+   ],
+   "plan": "Starr Smart Health",
+   "sum_insured": 500000,
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2402812": {
+   "policy_number": "STH2402812",
+   "claims": [
+    {
+     "claim_id": "CLM059",
+     "status": "ready",
+     "files": 5,
+     "patient": "Arvind Rao",
+     "admission": "2026-11-19",
+     "discharge": "2026-11-20",
+     "diagnosis": "Cataract",
+     "billed": 81250
+    }
+   ],
+   "patients": [
+    "Arvind Rao"
+   ],
+   "plan": "Starr Smart Health",
+   "sum_insured": 300000,
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  },
+  "STH2400444": {
+   "policy_number": "STH2400444",
+   "claims": [
+    {
+     "claim_id": "CLM060",
+     "status": "ready",
+     "files": 5,
+     "patient": "Naveen Joshi",
+     "admission": "2026-10-12",
+     "discharge": "2026-10-13",
+     "diagnosis": "Cataract",
+     "billed": 122200
+    }
+   ],
+   "patients": [
+    "Naveen Joshi"
+   ],
+   "plan": "Starr Senior Care",
+   "sum_insured": 500000,
+   "date_of_birth": "1962-07-12",
+   "source": "member ID card in the claims pack (first_policy_start is not on the card; the SOAP core supplies it)"
+  }
+ }
+}

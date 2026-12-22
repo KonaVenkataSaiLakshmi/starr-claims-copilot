@@ -1,0 +1,23 @@
+# secrets
+.env
+.env.*
+!.env.example
+.vercel/
+*.pem
+*.key
+# runtime data and claim documents (the two generated registers are part of the repo)
+data/*
+!data/mock_members.json
+!data/policy_register.json
+evals/reports/*
+!evals/reports/latest.json
+!evals/reports/stress.json
+# local
+.DS_Store
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+node_modules/
+.claude/settings.local.json

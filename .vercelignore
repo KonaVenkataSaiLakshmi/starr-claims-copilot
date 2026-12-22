@@ -1,0 +1,22 @@
+# Never upload secrets: production values come from Vercel's Environment Variables.
+.env
+.env.*
+*.pem
+*.key
+# Not needed by the function
+.git
+.github
+.vscode
+.claude
+.DS_Store
+**/__pycache__
+.venv
+venv
+node_modules
+data
+tests
+evals
+scripts
+docs/images
+docker-compose*.yml
+Dockerfile

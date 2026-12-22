@@ -1,0 +1,328 @@
+{
+ "summary": {
+  "claims_scored": 20,
+  "field_f1_micro": 1.0,
+  "field_accuracy": {
+   "patient_name": 1.0,
+   "admission_date": 1.0,
+   "discharge_date": 1.0,
+   "diagnosis": 1.0,
+   "total_billed": 1.0
+  },
+  "payable_abs_error_inr": {
+   "mean": 0,
+   "median": 0.0,
+   "max": 0,
+   "exact_rate": 1.0,
+   "within_1_rate": 1.0
+  },
+  "decision_accuracy": 1.0,
+  "decision_confusion": {
+   "approve": {
+    "approve": 6
+   },
+   "partial": {
+    "partial": 12
+   },
+   "query": {
+    "query": 2
+   }
+  },
+  "fraud_flags": {
+   "tp": 2,
+   "fp": 0,
+   "fn": 0,
+   "precision": 1.0,
+   "recall": 1.0
+  },
+  "fully_correct": "20/20",
+  "cost_inr_per_claim": {
+   "mean": 0.0142,
+   "max": 0.0214
+  },
+  "latency_s_per_step": {
+   "adjudicate_s": {
+    "mean": 0.0,
+    "p95": 0.0
+   },
+   "explain_s": {
+    "mean": 0.0,
+    "p95": 0.0
+   },
+   "extract_s": {
+    "mean": 0.285,
+    "p95": 2.632
+   },
+   "fraud_s": {
+    "mean": 0.028,
+    "p95": 0.0
+   },
+   "member_s": {
+    "mean": 0.0,
+    "p95": 0.0
+   },
+   "ocr_s": {
+    "mean": 3.204,
+    "p95": 4.133
+   },
+   "render_s": {
+    "mean": 0.999,
+    "p95": 1.309
+   },
+   "total_s": {
+    "mean": 4.729,
+    "p95": 7.103
+   }
+  },
+  "wall_clock_s": 101.9,
+  "rules_version": "2026-12-22.v1",
+  "failures": [],
+  "cache": "warm OCR cache"
+ },
+ "claims": [
+  {
+   "claim_id": "CLM001",
+   "decision": "approve",
+   "payable": 51300,
+   "flags": [],
+   "lane": "fast_track",
+   "reason": "Payable as per policy",
+   "gold_decision": "approve",
+   "gold_payable": 51300,
+   "payable_error": 0,
+   "ok": true
+  },
+  {
+   "claim_id": "CLM002",
+   "decision": "partial",
+   "payable": 29900,
+   "flags": [],
+   "lane": "standard",
+   "reason": "3 non-payable line(s) removed, INR 3000.00",
+   "gold_decision": "partial",
+   "gold_payable": 29900,
+   "payable_error": 0,
+   "ok": true
+  },
+  {
+   "claim_id": "CLM003",
+   "decision": "partial",
+   "payable": 83767,
+   "flags": [],
+   "lane": "standard",
+   "reason": "3 non-payable line(s) removed, INR 2200.00; proportionate deduction ratio 0.555556",
+   "gold_decision": "partial",
+   "gold_payable": 83767,
+   "payable_error": 0,
+   "ok": true
+  },
+  {
+   "claim_id": "CLM004",
+   "decision": "approve",
+   "payable": 35700,
+   "flags": [],
+   "lane": "fast_track",
+   "reason": "Payable as per policy",
+   "gold_decision": "approve",
+   "gold_payable": 35700,
+   "payable_error": 0,
+   "ok": true
+  },
+  {
+   "claim_id": "CLM005",
+   "decision": "partial",
+   "payable": 33733,
+   "flags": [],
+   "lane": "standard",
+   "reason": "2 non-payable line(s) removed, INR 2400.00; proportionate deduction ratio 0.555556",
+   "gold_decision": "partial",
+   "gold_payable": 33733,
+   "payable_error": 0,
+   "ok": true
+  },
+  {
+   "claim_id": "CLM006",
+   "decision": "approve",
+   "payable": 84400,
+   "flags": [],
+   "lane": "fast_track",
+   "reason": "Payable as per policy",
+   "gold_decision": "approve",
+   "gold_payable": 84400,
+   "payable_error": 0,
+   "ok": true
+  },
+  {
+   "claim_id": "CLM007",
+   "decision": "approve",
+   "payable": 83900,
+   "flags": [],
+   "lane": "fast_track",
+   "reason": "Payable as per policy",
+   "gold_decision": "approve",
+   "gold_payable": 83900,
+   "payable_error": 0,
+   "ok": true
+  },
+  {
+   "claim_id": "CLM008",
+   "decision": "query",
+   "payable": 43743,
+   "flags": [
+    "total_mismatch"
+   ],
+   "lane": "investigate",
+   "reason": "Document checks failed: total_mismatch (clause 7.4)",
+   "gold_decision": "query",
+   "gold_payable": 43743,
+   "payable_error": 0,
+   "ok": true
+  },
+  {
+   "claim_id": "CLM009",
+   "decision": "partial",
+   "payable": 100080,
+   "flags": [],
+   "lane": "standard",
+   "reason": "1 non-payable line(s) removed, INR 600.00; co-pay 20% applied after all other deductions",
+   "gold_decision": "partial",
+   "gold_payable": 100080,
+   "payable_error": 0,
+   "ok": true
+  },
+  {
+   "claim_id": "CLM010",
+   "decision": "partial",
+   "payable": 44145,
+   "flags": [],
+   "lane": "standard",
+   "reason": "3 non-payable line(s) removed, INR 1200.00; proportionate deduction ratio 0.555556",
+   "gold_decision": "partial",
+   "gold_payable": 44145,
+   "payable_error": 0,
+   "ok": true
+  },
+  {
+   "claim_id": "CLM011",
+   "decision": "approve",
+   "payable": 114500,
+   "flags": [],
+   "lane": "fast_track",
+   "reason": "Payable as per policy",
+   "gold_decision": "approve",
+   "gold_payable": 114500,
+   "payable_error": 0,
+   "ok": true
+  },
+  {
+   "claim_id": "CLM012",
+   "decision": "partial",
+   "payable": 40000,
+   "flags": [],
+   "lane": "standard",
+   "reason": "1 non-payable line(s) removed, INR 1200.00; cataract sub-limit INR 40000 (per eye INR 40000 x 1); 106600.00 -> 40000",
+   "gold_decision": "partial",
+   "gold_payable": 40000,
+   "payable_error": 0,
+   "ok": true
+  },
+  {
+   "claim_id": "CLM013",
+   "decision": "partial",
+   "payable": 24000,
+   "flags": [],
+   "lane": "standard",
+   "reason": "1 non-payable line(s) removed, INR 600.00; cataract sub-limit INR 30000 (per eye INR 30000 x 1); 83900.00 -> 30000; co-pay 20% applied after all other deductions",
+   "gold_decision": "partial",
+   "gold_payable": 24000,
+   "payable_error": 0,
+   "ok": true
+  },
+  {
+   "claim_id": "CLM014",
+   "decision": "partial",
+   "payable": 56080,
+   "flags": [],
+   "lane": "standard",
+   "reason": "1 non-payable line(s) removed, INR 400.00; co-pay 20% applied after all other deductions",
+   "gold_decision": "partial",
+   "gold_payable": 56080,
+   "payable_error": 0,
+   "ok": true
+  },
+  {
+   "claim_id": "CLM015",
+   "decision": "partial",
+   "payable": 59845,
+   "flags": [],
+   "lane": "standard",
+   "reason": "2 non-payable line(s) removed, INR 1600.00; proportionate deduction ratio 0.555556",
+   "gold_decision": "partial",
+   "gold_payable": 59845,
+   "payable_error": 0,
+   "ok": true
+  },
+  {
+   "claim_id": "CLM016",
+   "decision": "query",
+   "payable": 40000,
+   "flags": [
+    "impossible_dates"
+   ],
+   "lane": "investigate",
+   "reason": "Document checks failed: impossible_dates (clause 7.4)",
+   "gold_decision": "query",
+   "gold_payable": 40000,
+   "payable_error": 0,
+   "ok": true
+  },
+  {
+   "claim_id": "CLM017",
+   "decision": "approve",
+   "payable": 131400,
+   "flags": [],
+   "lane": "fast_track",
+   "reason": "Payable as per policy",
+   "gold_decision": "approve",
+   "gold_payable": 131400,
+   "payable_error": 0,
+   "ok": true
+  },
+  {
+   "claim_id": "CLM018",
+   "decision": "partial",
+   "payable": 24000,
+   "flags": [],
+   "lane": "standard",
+   "reason": "1 non-payable line(s) removed, INR 400.00; cataract sub-limit INR 30000 (per eye INR 30000 x 1); 109900.00 -> 30000; co-pay 20% applied after all other deductions",
+   "gold_decision": "partial",
+   "gold_payable": 24000,
+   "payable_error": 0,
+   "ok": true
+  },
+  {
+   "claim_id": "CLM019",
+   "decision": "partial",
+   "payable": 33522,
+   "flags": [],
+   "lane": "standard",
+   "reason": "1 non-payable line(s) removed, INR 250.00; proportionate deduction ratio 0.555556",
+   "gold_decision": "partial",
+   "gold_payable": 33522,
+   "payable_error": 0,
+   "ok": true
+  },
+  {
+   "claim_id": "CLM020",
+   "decision": "partial",
+   "payable": 35000,
+   "flags": [],
+   "lane": "standard",
+   "reason": "1 non-payable line(s) removed, INR 400.00; cataract sub-limit INR 35000 (per eye INR 35000 x 1); 96600.00 -> 35000",
+   "gold_decision": "partial",
+   "gold_payable": 35000,
+   "payable_error": 0,
+   "ok": true
+  }
+ ]
+}

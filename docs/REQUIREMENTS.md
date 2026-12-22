@@ -1,0 +1,28 @@
+# Requirements traceability
+
+Every line of the brief, where it lives, how it is proven, and what is **not** proven. `tests/test_requirements.py` fails if
+the evidence below disappears or drops under its bar. Numbers are from this repository's own runs on the 60-claim pack.
+
+| ID | Requirement | Implementation | Evidence | Status / honest caveat |
+|---|---|---|---|---|
+| M1 | Discovery, architecture, rollout, 5-officer pilot, metrics, risks, residency | `docs/ROLLOUT.md`, `ARCHITECTURE.md`, `docs/SCALE.md`, `docs/OPERATIONS.md` | Control tower pilot scorecard shows the gates live (agreement ≥ 90%, median < 4 h, exactness, fraud catch, safety) | Done. Pilot targets are targets, not results. |
+| M2 | Multi-file upload, page classification (bill/discharge/prescription/ID/other), structured extraction, async with retries and progress | `app/ocr.py`, `extract.py`, `claimdoc.py`, queue in `db.py`, workbench upload, **claimant chat** (`intake.py`, `/chat`: text, photo, PDF, Word/ODT/RTF/TXT/Excel) | Gold: field F1 1.00, 20/20. Stress (blur, rotate, JPEG, noise): 12/12. `test_intake.py`, `test_scale.py` (leasing, backoff, retries), progress in `/api/claims` | Done for the pack's English templates. Printed Hindi works on synthetic pages only (`test_hindi_and_live.py`); **handwritten Hindi is not supported** (such pages go to an officer). Bills with a layout unlike the pack's are untested. |
+| M3 | Deterministic rules (room-rent proportional deduction, co-pay, sub-limits, waiting periods, non-payables) + LLM clause interpretation with citations; payable with a reason on every line | `rules.py`, `policy.py`, `llm.py`, `rules/*.yaml` | Gold: payable exact 20/20, decision accuracy 1.00. `test_rules.py` (10 rule cases). `test_assistant_and_report.py` asserts a reason on every ledger line and clause text on every citation | Rules are exact. The **LLM path is built and fenced (quotes must appear verbatim in the clause) but was not exercised with a live model here** (no key). With no model the reason text is deterministic and still cites the clause. The 0.95 auto-approve threshold is inferred from the gold set. |
+| M4 | Duplicate bills, impossible dates, total ≠ lines, name/age mismatch | `fraud.py` (every flag is re-read before it is raised) | Gold: precision 1.00, recall 1.00, 0 false alarms. Stress with planted faults: duplicate 2/2, total 3/3, name 2/2, age 2/2, impossible dates 2/2 (`evals/stress.py`) | Done on the pack and on synthetic edits (two cases per fault). The real hidden set may contain fault styles not seen here. |
+| M5 | Queue; every field links to its source page; approve/override with reason (logged); turnaround metrics | `static/`, `main.py`; claim view tabs: Calculation, Fields, Signals, Audit, Copilot, **Confidence, Receipts, Report**; **Control tower** | `test_api.py::test_officer_rules`, `test_assistant_and_report.py` (every field has a page, report, audited downloads), UI exercised in jsdom with real data | Done. The UI was not opened in a real browser (no browser control in this environment). |
+| M6 | SOAP adapter: sessions, retries, idempotency, push and reconcile | `soap.py`, `mock_core.py`, outbox in `db.py` | `test_soap.py` (11 tests: session expiry, lost response, no double payment, reconcile) | Verified against a **mock** that follows the brief. The real sandbox contract (operation names, fields) is **unverified**: my attempt to probe it was blocked by a safety check. Adjust the `Contract` dataclass after one real call. |
+| M7 | Change request: new claim type + new co-pay rule, changelog, updated evals | Versioned rules files, `RULES_SELECTION`, `docs/CHANGE_REQUESTS.md`, `CHANGELOG.md` | `test_change_request.py` rehearses exactly this change | **Not done: the request unlocks 23 Dec 10:00 IST.** The machinery is rehearsed; the actual rules, gold cases and eval update come after release. |
+| G1 | Reproducible evals: field F1, payable error, decision accuracy, ₹/claim, latency/step | `evals/run_evals.py`, `evals/stress.py`, Evaluation tab | `evals/reports/latest.json` has all five; deterministic given the OCR cache | Done. ₹ cost uses a configured compute rate, not a bill. |
+| G2 | Audit trail of every automated and human decision | hash-chained `audit` table, `/api/audit/verify`, checkpoints | `test_scale.py` (tamper detection, concurrent writers), per-claim Audit tab and report; assistant views and document downloads are audited too | Done. |
+
+## Grounding rules (no hallucination)
+1. Money, decisions and fraud flags come from deterministic code. A model may only explain, and its quotes are checked against the clause text.
+2. Every value shown to a person is either read from a document (with its page and OCR confidence) or typed by the claimant (labelled "declared"). The claimant chatbot and the officer assistant build every sentence from validated data; neither free-generates text.
+3. Unknown stays unknown: an unread field says "not found", an ambiguous name asks "which one?", a low-confidence page says so and goes to an officer.
+
+## Bonus
+| Bonus | Status |
+|---|---|
+| Handwritten Hindi | **Partial.** Printed Devanagari is read and mapped to the same fields (labels, digits, diagnoses, transliterated names), never fast-tracked. Handwritten Hindi is not reliably readable with the local OCR; no claim is made. Verified only on synthetic pages: the pack contains no Hindi. |
+| Officer chat grounded on one claim | Done (`/api/claims/{id}/chat`, plus the cross-claim **assistant** with skills). |
+| Docker Compose on-prem | Written (`docker-compose.yml`, `docker-compose.lite.yml`); **not run in this environment**. |

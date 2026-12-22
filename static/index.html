@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Starr claims workbench</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header>
+  <div class="brand">Starr <span>claims copilot</span></div>
+  <nav>
+    <button data-tab="tower" class="on">Control tower</button>
+    <button data-tab="queue">Queue</button>
+    <button data-tab="analytics">Analytics</button>
+    <button data-tab="evals">Evaluation</button>
+    <button data-tab="metrics">Turnaround</button>
+  </nav>
+  <div class="spacer"></div>
+  <label class="who">Officer <input id="officer" placeholder="your name" size="14"></label>
+  <a href="/chat" class="chatlink" target="_blank">Claimant chat ↗</a>
+  <button id="newclaim" class="primary">New claim</button>
+</header>
+<main id="view"></main>
+<dialog id="dlg">
+  <form method="dialog" id="uploadform">
+    <h3>Submit a claim</h3>
+    <label>Policy number * <input name="policy_number" required placeholder="e.g. STH2400074" autocomplete="off"></label>
+    <label>Claim ID <small>(optional, generated if blank)</small> <input name="claim_id" pattern="[A-Za-z0-9_.-]*" placeholder="auto"></label>
+    <label>Documents <input type="file" name="files" multiple required accept=".pdf,.jpg,.jpeg,.png"></label>
+    <div class="row"><button value="cancel" formnovalidate>Cancel</button><button class="primary" id="uploadgo" value="go">Upload</button></div>
+    <p class="hint" id="uploadmsg"></p>
+  </form>
+</dialog>
+<script src="/static/tower.js"></script>
+<script src="/static/claimextra.js"></script>
+<script src="/static/app.js"></script>
+<script src="/static/assistant.js"></script>
+</body>
+</html>

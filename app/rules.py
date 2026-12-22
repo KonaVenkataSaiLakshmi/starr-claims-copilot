@@ -1,0 +1,341 @@
+"""Deterministic adjudication. Every rupee in a payable amount comes from this module.
+
+Order of operations (each step leaves a trace entry an officer can audit):
+  1. non-payable items (clause 5.1)            -> line payable 0
+  2. room rent capped at the plan limit (4.1)  -> room line limited to limit x days
+  3. proportionate deduction (4.2)             -> nursing/doctor/surgeon/anaesthetist/OT x (limit / rate)
+  4. claim-type sub-limits (4.3 cataract ...)  -> cap on the claim total after deductions
+  5. co-payment (6.1)                          -> % off what is left, after all other deductions
+  6. sum-insured ceiling (1.3)
+Waiting periods (3.1/3.2) and exclusions (5.2) make the claim non-payable (reject).
+All arithmetic is Decimal; only the final claim total is rounded (half-up) to whole rupees.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import date, timedelta
+from decimal import ROUND_HALF_UP, Decimal
+from pathlib import Path
+
+import yaml
+
+from .policy import Policy, plan_key
+
+Q2 = Decimal("0.01")
+
+
+@dataclass
+class Member:
+    plan: str | None = None                 # smart | family | senior
+    sum_insured: Decimal | None = None
+    dob: date | None = None
+    first_policy_start: date | None = None
+    status: str | None = None
+    name: str | None = None                 # member of record, when the core returns it (MemberName)
+    age: int | None = None                  # member's age per the core (Age)
+    source: str = "none"                    # soap | id_card | none
+    assume_waiting_ok: bool = False         # eval/demo only: core unreachable, waiting periods not evaluated
+    missing: list[str] = field(default_factory=list)
+
+
+@dataclass
+class LedgerLine:
+    label: str
+    category: str | None
+    billed: Decimal
+    payable: Decimal
+    reasons: list[str] = field(default_factory=list)
+    clauses: list[str] = field(default_factory=list)
+    evidence: dict | None = None
+
+    def asdict(self) -> dict:
+        return {"label": self.label, "category": self.category, "billed": float(self.billed),
+                "payable": float(self.payable.quantize(Q2)), "reason": "; ".join(self.reasons) or "Payable as per policy",
+                "clauses": sorted(set(self.clauses), key=_clause_key), "evidence": self.evidence}
+
+
+@dataclass
+class Adjudication:
+    plan: str | None
+    claim_type: str
+    billed: Decimal
+    payable: Decimal
+    lines: list[LedgerLine]
+    trace: list[str]
+    clauses: list[str]
+    reject_reason: str | None = None
+    reject_clause: str | None = None
+    missing_facts: list[str] = field(default_factory=list)
+    age_at_admission: int | None = None
+
+
+def rnd(x: Decimal) -> Decimal:
+    return x.quantize(Decimal(1), rounding=ROUND_HALF_UP)
+
+
+def scale_lines(lines: list["LedgerLine"], target: Decimal) -> None:
+    """Scale payable lines so they add up to exactly `target` whole rupees (largest-remainder), keeping every
+    line a whole number: an officer can add the column and get the payable total."""
+    live = [ln for ln in lines if ln.payable > 0]
+    cur = sum((ln.payable for ln in live), Decimal(0))
+    if not live or cur == 0:
+        return
+    raw = [ln.payable * target / cur for ln in live]
+    floors = [r.to_integral_value(rounding="ROUND_FLOOR") for r in raw]
+    rest = int(target - sum(floors))
+    order = sorted(range(len(live)), key=lambda i: raw[i] - floors[i], reverse=True)
+    for i in range(len(live)):
+        live[i].payable = floors[i] + (1 if i in order[:max(rest, 0)] else 0)
+
+
+def _clause_key(c: str):
+    """Sort policy clauses numerically (3.1 < 3.10) and anything else (e.g. a CR rule id) after them."""
+    a, _, b = c.partition(".")
+    if a.isdigit() and (not b or b.isdigit()):
+        return (0, int(a), int(b or 0), "")
+    return (1, 0, 0, c)
+
+
+def load_config(rules_dir: Path, version: str = "latest") -> dict:
+    """Rules are versioned files (rules/<date>.vN.yaml). A change request is a new file, never an edit
+    in place, so every stored result can name the exact rule set that produced it."""
+    files = sorted(rules_dir.glob("*.yaml"))
+    if not files:
+        raise FileNotFoundError(f"no rules files in {rules_dir}")
+    chosen = files[-1] if version == "latest" else next(f for f in files if yaml.safe_load(f.read_text())["version"] == version)
+    cfg = yaml.safe_load(chosen.read_text())
+    cfg["_file"] = chosen.name
+    return cfg
+
+
+def load_all_configs(rules_dir: Path) -> list[dict]:
+    out = []
+    for f in sorted(rules_dir.glob("*.yaml")):
+        c = yaml.safe_load(f.read_text())
+        c["_file"] = f.name
+        out.append(c)
+    return sorted(out, key=lambda c: (str(c.get("effective_from", "")), c["version"]))
+
+
+def pick_config(configs: list[dict], default: dict, admission: str | None, mode: str) -> dict:
+    """`latest`: every claim is judged by the newest rules (a scope change applies to claims received from now on).
+    `admission_date`: the version in force on the admission date, so an old claim keeps its old rules."""
+    d = parse_iso(admission) if admission else None
+    if mode != "admission_date" or d is None:
+        return default
+    live = [c for c in configs if (parse_iso(str(c.get("effective_from", "2000-01-01"))) or date.min) <= d]
+    return live[-1] if live else configs[0]
+
+
+def parse_iso(d: str | None) -> date | None:
+    if not d:
+        return None
+    try:
+        y, m, dd = (int(x) for x in d.split("-"))
+        return date(y, m, dd)
+    except Exception:
+        return None
+
+
+def age_on(dob: date, on: date) -> int:
+    return on.year - dob.year - ((on.month, on.day) < (dob.month, dob.day))
+
+
+def add_months(d: date, months: int) -> date:
+    y, m = divmod(d.month - 1 + months, 12)
+    y += d.year
+    m += 1
+    import calendar
+
+    return date(y, m, min(d.day, calendar.monthrange(y, m)[1]))
+
+
+def detect_claim_type(cfg: dict, diagnosis: str | None, procedure: str | None) -> dict:
+    hay = f"{diagnosis or ''} {procedure or ''}".lower()
+    for ct in cfg["claim_types"]:
+        if any(k in hay for k in ct.get("keywords", [])):
+            return ct
+    return next(ct for ct in cfg["claim_types"] if ct["id"] == "inpatient")
+
+
+def adjudicate(
+    *,
+    items: list[dict],               # [{label, category, amount(Decimal), evidence}]
+    room: dict,                      # {type, rate, days}
+    admission: str | None,
+    discharge: str | None,
+    diagnosis: str | None,
+    procedure: str | None,
+    printed_age: int | None,
+    member: Member,
+    policies: dict[str, Policy],
+    cfg: dict,
+    eyes: int = 1,
+) -> Adjudication:
+    billed = sum((i["amount"] for i in items), Decimal(0))
+    ct = detect_claim_type(cfg, diagnosis, procedure)
+    lines = [LedgerLine(i["label"], i.get("category"), i["amount"], i["amount"], [], [], i.get("evidence")) for i in items]
+    trace: list[str] = []
+    cited: set[str] = set()
+    missing = list(member.missing)
+
+    pk = plan_key(member.plan)
+    pol = policies.get(pk) if pk else None
+    if pol is None:
+        return Adjudication(member.plan, ct["id"], billed, Decimal(0), lines,
+                            ["Plan unknown: cannot apply policy wording"], [], None, None,
+                            missing + ["plan"], None)
+    si = member.sum_insured
+    adm, dis = parse_iso(admission), parse_iso(discharge)
+    age = None
+    if member.dob and adm:
+        age = age_on(member.dob, adm)
+    elif printed_age is not None:
+        age = printed_age
+
+    # ---- non-payable exclusions (5.2) and waiting periods (3.1, 3.2): claim not payable
+    hay = f"{diagnosis or ''} {procedure or ''}".lower()
+    reject_reason = reject_clause = None
+    if any(k in hay for k in cfg.get("excluded_keywords", [])):
+        reject_reason, reject_clause = "Excluded treatment (cosmetic / self-inflicted)", "5.2"
+    start = member.first_policy_start
+    accident = any(k in hay for k in cfg.get("accident_keywords", []))
+    if start is None and member.assume_waiting_ok:
+        trace.append("3.1/3.2: waiting periods NOT evaluated (first policy start unavailable; assumed eligible)")
+    if reject_reason is None and ct.get("specific_waiting") and not (start is None and member.assume_waiting_ok):
+        if start is None:
+            missing.append("first_policy_start")
+        elif adm and adm < add_months(start, pol.specific_wait_months):
+            reject_reason = (f"{ct['id'].replace('_', ' ').title()} is payable only after {pol.specific_wait_months} months "
+                             f"of continuous cover (policy started {start.isoformat()})")
+            reject_clause = "3.2"
+    if reject_reason is None and not accident and not (start is None and member.assume_waiting_ok):
+        if start is None:
+            if "first_policy_start" not in missing:
+                missing.append("first_policy_start")
+        elif adm and adm < start + timedelta(days=pol.initial_wait_days):
+            reject_reason = f"Illness within {pol.initial_wait_days} days of policy start ({start.isoformat()})"
+            reject_clause = "3.1"
+    if reject_reason:
+        cited.add(reject_clause)
+        for ln in lines:
+            ln.payable, ln.reasons, ln.clauses = Decimal(0), [reject_reason + f" (clause {reject_clause})"], [reject_clause]
+        trace.append(f"Not payable: {reject_reason} [clause {reject_clause}]")
+        return Adjudication(pk, ct["id"], billed, Decimal(0), lines, trace, sorted(cited, key=_clause_key),
+                            reject_reason, reject_clause, missing, age)
+
+    # ---- 1. non-payable items (5.1)
+    nonpay = set(cfg["non_payable_categories"])
+    for ln in lines:
+        if ln.category in nonpay:
+            ln.payable = Decimal(0)
+            ln.reasons.append("Non-payable item (clause 5.1)")
+            ln.clauses.append("5.1")
+            cited.add("5.1")
+    n_np = sum(1 for ln in lines if ln.category in nonpay)
+    if n_np:
+        trace.append(f"5.1: {n_np} non-payable line(s) removed, INR {sum((l.billed for l in lines if l.category in nonpay), Decimal(0))}")
+
+    # ---- 2/3. room rent limit and proportionate deduction (4.1, 4.2)
+    ratio = Decimal(1)
+    rate, days, rtype = room.get("rate"), room.get("days"), room.get("type", "normal")
+    if rate and days and si is not None:
+        n_lim, i_lim = pol.room.limits(si)
+        limit = i_lim if rtype == "icu" else n_lim
+        trace.append(f"4.1: {rtype} room limit INR {limit.quantize(Q2)}/day vs charged INR {rate}/day")
+        cited.add("4.1")
+        if rate > limit:
+            ratio = limit / rate
+            for ln in lines:
+                if ln.category == "room_rent":
+                    ln.payable = min(ln.payable, limit * days)
+                    ln.reasons.append(f"Room rent capped at INR {limit.quantize(Q2)}/day x {days} (clause 4.1)")
+                    ln.clauses.append("4.1")
+                elif ln.category in cfg["proportional_categories"] and ln.category not in nonpay:
+                    ln.payable = ln.payable * ratio
+                    ln.reasons.append(f"Paid in proportion {limit.quantize(Q2)}/{rate} = {ratio.quantize(Decimal('0.0001'))} (clause 4.2)")
+                    ln.clauses.append("4.2")
+            cited.update({"4.2"})
+            trace.append(f"4.2: proportionate deduction ratio {ratio:.6f}")
+    elif rate and days and si is None:
+        missing.append("sum_insured")
+
+    for ln in lines:                                  # whole rupees per line, then the total is their sum
+        ln.payable = rnd(ln.payable)
+    total = sum((ln.payable for ln in lines), Decimal(0))
+
+    # ---- 4. claim-type sub-limit (4.3 cataract)
+    sub_clause = ct.get("sublimit_clause")
+    if sub_clause == "4.3":
+        cap = pol.cataract_sublimit * max(1, eyes)
+        cited.add("4.3")
+        if total > cap:
+            scale_lines(lines, cap)
+            for ln in lines:
+                if ln.payable > 0:
+                    ln.reasons.append(f"Cataract sub-limit INR {cap} applied pro rata (clause 4.3)")
+                    ln.clauses.append("4.3")
+            trace.append(f"4.3: cataract sub-limit INR {cap} (per eye INR {pol.cataract_sublimit} x {eyes}); {total.quantize(Q2)} -> {cap}")
+            total = cap
+        else:
+            trace.append(f"4.3: within cataract sub-limit INR {cap}")
+
+    # ---- 5. co-pay (6.1 + any config rules)
+    pct = Decimal(0)
+    applied: list[tuple[str, Decimal]] = []
+    if pol.copay_pct and (pol.copay_min_age is None or (age is not None and age >= pol.copay_min_age)):
+        applied.append(("6.1", pol.copay_pct))
+    elif pol.copay_pct and pol.copay_min_age is not None and age is None:
+        missing.append("age")
+    for rule in cfg.get("extra_copay_rules") or []:
+        w = rule.get("when", {})
+        if w.get("plan") and w["plan"] != pk:
+            continue
+        if w.get("claim_type") and w["claim_type"] != ct["id"]:
+            continue
+        if w.get("min_age") is not None and (age is None or age < w["min_age"]):
+            continue
+        applied.append((rule.get("clause", rule["id"]), Decimal(str(rule["pct"]))))
+    for clause, p in applied:
+        new_total = rnd(total * (Decimal(100) - p) / Decimal(100))
+        scale_lines(lines, new_total)
+        for ln in lines:
+            if ln.payable > 0:
+                ln.reasons.append(f"Co-pay {format(p.normalize(), 'f')}% (clause {clause})")
+                ln.clauses.append(clause)
+        total = new_total
+        cited.add(clause)
+        trace.append(f"{clause}: co-pay {format(p.normalize(), 'f')}% applied after all other deductions")
+        pct += p
+
+    # ---- 6. sum insured ceiling
+    if si is not None and total > si:
+        scale_lines(lines, si)
+        total = si
+        cited.add("1.3")
+        trace.append(f"1.3: capped at sum insured INR {si}")
+
+    payable = rnd(total)
+    return Adjudication(pk, ct["id"], billed, payable, lines, trace, sorted(cited, key=_clause_key),
+                        None, None, missing, age)
+
+
+def decide(adj: Adjudication, fraud_flags: list[str], cfg: dict, billed_total: Decimal) -> tuple[str, str]:
+    """Final decision + human-readable reason. Policy: anything suspicious or unverifiable goes to an
+    officer ('query'); an LLM is never asked to pick the decision."""
+    thr = Decimal(str(cfg["decision"]["approve_if_payable_ratio_at_least"]))
+    reasons: list[str] = []
+    if fraud_flags:
+        reasons.append("Document checks failed: " + ", ".join(sorted(fraud_flags)) + " (clause 7.4)")
+        return "query", "; ".join(reasons)
+    if adj.missing_facts and not adj.reject_reason:
+        return "query", "Cannot verify required facts: " + ", ".join(sorted(set(adj.missing_facts)))
+    if adj.reject_reason:
+        return "reject", f"{adj.reject_reason} (clause {adj.reject_clause})"
+    if adj.payable <= 0:
+        return "reject", "Nothing payable after policy deductions"
+    if billed_total > 0 and adj.payable / billed_total >= thr:
+        return "approve", "Payable as per policy"
+    return "partial", "; ".join(
+        t.split(": ", 1)[1] if ": " in t else t for t in adj.trace if t[:3] in {"4.2", "4.3", "6.1"} or t.startswith("5.1")
+    ) or "Payable as per policy"
