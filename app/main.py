@@ -320,6 +320,13 @@ def create_app(settings: Settings | None = None, ctx: Context | None = None, sta
                 "decided_at": r["decided_at"], "push_state": r["push_state"], "error": r["error"],
                 "legal_hold": bool(r["legal_hold"]), "purged": r["purged_at"] is not None}
 
+    @app.api_route("/api/work", methods=["GET", "POST"])           # GET as well: that is what Vercel Cron sends
+    def work():
+        """Serverless only: run waiting claims inside this request. Open screens send it on the side, so the screens themselves
+        answer at once and can show the progress. Does nothing where a worker is running."""
+        nudge()
+        return {"queue_depth": C().repo.queue_depth()}
+
     @app.get("/api/claims")
     def list_claims(response: Response, view: str = "work", status: str | None = None, lane: str | None = None,
                     limit: int = 100, offset: int = 0):
@@ -329,20 +336,18 @@ def create_app(settings: Settings | None = None, ctx: Context | None = None, sta
         repo = C().repo
         v = None if view == "all" else view
         rows = repo.list_claims(status, limit, offset, lane, view=v)
-        if st.drive_on_poll and any(r["status"] in ("queued", "processing") for r in rows):
-            nudge()                                  # serverless: opening the queue is what advances waiting claims
-            rows = repo.list_claims(status, limit, offset, lane, view=v)
         flags = repo.flags_for([r["claim_id"] for r in rows])
         response.headers["X-Total-Count"] = str(repo.count_view(v, status))
         return [summary(r, flags) for r in rows]
 
     @app.get("/api/claims/{claim_id}")
-    def get_claim(claim_id: str):
+    def get_claim(claim_id: str, wait: bool = True):
+        """On serverless hosts a waiting claim is run before the answer is sent, unless wait=false."""
         c = C()
         r = c.repo.get_claim(claim_id)
         if not r:
             raise HTTPException(404, "unknown claim")
-        if r["status"] in ("queued", "processing"):
+        if wait and r["status"] in ("queued", "processing"):
             nudge(claim_id)
             r = c.repo.get_claim(claim_id) or r
         out = summary(r, c.repo.flags_for([claim_id]))

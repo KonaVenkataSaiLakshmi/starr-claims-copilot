@@ -28,7 +28,7 @@ def claim_summary(sc):
     oc = (r["calculation"].get("outcome") if isinstance(r.get("calculation"), dict) else None) or {}
     from .outcome import label as _lab
     held = rec["decision"] == "query"
-    money = f"Outcome by policy calculation: {_lab(cal['billed'], rec['payable']).upper()}" + (" — HELD for an officer" if held else " — ready") + "\nMoney: billed {inr(cal['billed'])}, payable {inr(rec['payable'])}" + (f", {inr(cal['billed'] - rec['payable'])} deducted ({rec['reason']})" if rec['payable'] < (cal['billed'] or 0) - 0.005 else "")
+    money = f"Outcome by policy calculation: {_lab(cal['billed'], rec['payable']).upper()}" + (" — HELD for an officer" if held else " — ready") + f"\nMoney: billed {inr(cal['billed'])}, payable {inr(rec['payable'])}" + (f", {inr(cal['billed'] - rec['payable'])} deducted ({rec['reason']})" if rec['payable'] < (cal['billed'] or 0) - 0.005 else "")
     docs = sc.documents(sc.claim_id)
     by: dict[str, list[int]] = {}
     for p in r["pages"]:

@@ -5,8 +5,8 @@
   "functions": {
     "api/index.py": {
       "maxDuration": 300,
-      "includeFiles": "{static/**,rules/**,policies/**,skills/**,docs/REQUIREMENTS.md}",
-      "excludeFiles": "{tests/**,samples/**,evals/**,scripts/**,docs/images/**,data/**,node_modules/**,**/__pycache__/**,.git/**}"
+      "includeFiles": "{static/**,rules/**,policies/**,skills/**,docs/REQUIREMENTS.md,evals/reports/**}",
+      "excludeFiles": "{tests/**,samples/**,evals/*.py,scripts/**,docs/images/**,data/**,node_modules/**,**/__pycache__/**,.git/**}"
     }
   },
   "headers": [

@@ -20,6 +20,14 @@ async function api(path, opts = {}) {
   return j;
 }
 const badge = (v, label) => v ? h("span", { class: "badge b-" + v }, label || v.replace("_", " ")) : h("span", { class: "muted" }, "-");
+// Hosts without a background worker (Vercel) run waiting claims inside this request; elsewhere it returns at once.
+let working = false;
+function runWaiting() {
+  if (working) return;
+  working = true;
+  fetch("/api/work", { method: "POST" }).catch(() => {}).finally(() => { working = false; });
+}
+const unfinished = r => r.status === "queued" || r.status === "processing";
 let timer = null, tab = "tower", openId = null;
 document.querySelectorAll("nav button").forEach(b => b.onclick = () => { tab = b.dataset.tab; openId = null; render(); });
 function setNav() { document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.tab === tab && !openId)); }
@@ -46,7 +54,8 @@ const QPAGE = 50;
 async function queueView(v) {
   const r = await fetch(`/api/claims?view=${qView}&limit=${QPAGE}&offset=${qOffset}`, { headers: { "X-Officer": officer() } });
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
-  const rows = await r.json(), total = Number(r.headers.get("X-Total-Count") || rows.length);
+  const rows = await r.json(); if (rows.some(unfinished)) runWaiting();
+  const total = Number(r.headers.get("X-Total-Count") || rows.length);
   const t = h("table", {}, h("thead", {}, h("tr", {}, ...["Claim", "Patient", "Lane", "Outcome", "Payable", "Billed", "Signals", "Status", "Machine time"].map((x, i) => h("th", { class: i === 4 || i === 5 ? "num" : "" }, x)))),
     h("tbody", {}, rows.map(r => h("tr", { class: "click", onclick: () => { openId = r.claim_id; render(); } },
       h("td", {}, r.claim_id, r.legal_hold ? h("span", { class: "chip", title: "legal hold" }, "hold") : ""), h("td", {}, r.patient || "-"), h("td", {}, badge(r.lane)),
@@ -127,7 +136,7 @@ async function evalsView(v) {
   const claims = e.gold.claims.filter(c => "ok" in c);
   const table = h("table", {}, h("thead", {}, h("tr", {}, ["Claim", "Gold", "Got", "Gold ₹", "Got ₹", "Error", ""].map((x, i) => h("th", { class: i > 2 && i < 6 ? "num" : "" }, x)))),
     h("tbody", {}, claims.map(c => h("tr", {}, h("td", {}, c.claim_id), h("td", {}, badge(c.gold_decision)), h("td", {}, badge(c.decision)), h("td", { class: "num" }, inr(c.gold_payable)), h("td", { class: "num" }, inr(c.payable)), h("td", { class: "num" }, inr(c.payable_error)), h("td", {}, c.ok ? "✓" : h("span", { class: "flag" }, "miss"))))));
-  v.replaceChildren(h("p", { class: "hint" }, `Reproduce: python evals/run_evals.py --pack <pack> · rules ${g.rules_version} · ${g.cache}`),
+  v.replaceChildren(h("p", { class: "hint" }, "Results of a saved test run on labelled claims, not of the claims on this site."), h("p", { class: "hint" }, `Reproduce: python evals/run_evals.py --pack <pack> · rules ${g.rules_version} · ${g.cache}`),
     h("div", { class: "metric" }, tile("Gold claims fully correct", g.fully_correct, "decision, payable, 5 fields, flags"), tile("Decision accuracy", pct(g.decision_accuracy), "exact match"),
       tile("Field F1", g.field_f1_micro, Object.entries(g.field_accuracy).map(([k, x]) => k.replace(/_/g, " ") + " " + pct(x)).join(" · ")),
       tile("Payable error", "₹" + pe.mean, `exact ${pct(pe.exact_rate)} · max ₹${pe.max}`), tile("Fraud signals", `P ${ff.precision ?? "-"} / R ${ff.recall ?? "-"}`, `tp ${ff.tp} · fp ${ff.fp} · fn ${ff.fn}`),
@@ -139,7 +148,8 @@ async function evalsView(v) {
     h("div", { class: "card" }, h("h3", {}, "Gold claims"), table));
 }
 async function claimView(v, id) {
-  const c = await api("/api/claims/" + encodeURIComponent(id));
+  const c = await api("/api/claims/" + encodeURIComponent(id) + "?wait=false");
+  if (unfinished(c)) runWaiting();
   v.replaceChildren();
   if (c.status !== "ready") {
   v.append(h("p", {}, h("button", { onclick: () => { openId = null; render(); } }, "← Queue"), "  ", id, ": ", c.status === "failed" ? h("span", {}, h("span", { class: "flag" }, "failed: " + c.error), " ", h("button", { onclick: async () => { try { await api(`/api/claims/${encodeURIComponent(id)}/retry`, { method: "POST" }); render(); } catch (e) { alert(e.message); } } }, "Retry")) : "processing (" + c.step + ")…"));

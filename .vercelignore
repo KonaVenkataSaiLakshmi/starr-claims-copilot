@@ -16,7 +16,7 @@ node_modules
 data
 tests
 samples
-evals
+evals/*.py
 scripts
 docs/images
 docker-compose*.yml

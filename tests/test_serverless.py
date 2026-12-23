@@ -258,3 +258,32 @@ def test_health_reports_the_deployed_version(tmp_path, monkeypatch):
     with TestClient(create_app(Settings(), start_worker=False)) as c:
         assert c.get("/health").json()["version"] == "v9.8.7"
         assert c.get("/api/live").status_code == 200
+
+
+def test_screens_answer_at_once_and_work_runs_on_the_side(tmp_path, monkeypatch):
+    """Vercel: the queue must not wait for the claim it shows; /api/work (called by every open screen, the chat too) runs it."""
+    for k, v in {"DATA_DIR": str(tmp_path / "d"), "DRIVE_ON_POLL": "true", "RUN_WORKER": "false", "OFFICER_TOKEN": ""}.items():
+        monkeypatch.setenv(k, v)
+    import app.pipeline as pipeline
+    from app.config import Settings
+    from app.main import create_app
+    ran = []
+    monkeypatch.setattr(pipeline, "drive", lambda ctx, budget, target=None: ran.append(target))
+    c = TestClient(create_app(Settings(), start_worker=False))
+    r = c.post("/api/claims", data={"claim_id": "T1", "policy_number": "STH2400074"}, files=[("files", ("a.jpg", b"\xff\xd8\xff\xe0" + b"0" * 64, "image/jpeg"))])
+    assert r.status_code == 200, r.text
+    assert [x["status"] for x in c.get("/api/claims").json()] == ["queued"]
+    assert c.get("/api/claims/T1?wait=false").json()["status"] == "queued" and ran == []
+    assert c.post("/api/work").json() == {"queue_depth": 1} and c.get("/api/work").status_code == 200 and ran == [None, None]
+    c.get("/api/claims/T1")                                     # an API client that only polls the status still gets its claim run
+    assert ran[2:] == ["T1"]
+    static = Path(__file__).resolve().parents[1] / "static"
+    for page in ("app.js", "chat.html"):
+        assert '/api/work' in (static / page).read_text()
+
+
+def test_evaluation_reports_are_deployed_to_vercel():
+    root = Path(__file__).resolve().parents[1]
+    fn = json.loads((root / "vercel.json").read_text())["functions"]["api/index.py"]
+    assert "evals/reports/**" in fn["includeFiles"] and "evals/**" not in fn["excludeFiles"]
+    assert "evals" not in (root / ".vercelignore").read_text().split()

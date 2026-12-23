@@ -208,3 +208,8 @@ def test_lowercase_full_name_and_typod_full_name_resolve_to_one_patient(client):
     assert [f["claim_id"] for f in j["focus"]] == ["CLM004"] and "More than one" not in j["answer"]
     j = ask(client, "what about lalita bhat?")                    # typo in both words: closest full name, not every Bhatt
     assert [f["claim_id"] for f in j["focus"]] == ["CLM004"] and "closest match" in j["answer"]
+
+
+def test_claim_status_shows_amounts_not_code(client):
+    a = ask(client, "CLM004")["answer"]
+    assert "Money: billed ₹35,950, payable ₹" in a and "{" not in a

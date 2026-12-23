@@ -6,7 +6,7 @@ disk, no system binaries and no background threads, so four things differ from t
 | Self-hosted | On Vercel |
 |---|---|
 | Tesseract + poppler | **Azure AI Document Intelligence** (`prebuilt-read`) for OCR; PDFs are rendered by `pypdfium2` |
-| Worker threads | **Polls run the work**: a status poll, the queue list or a claim page picks up queued claims and processes them inside that request (`DRIVE_ON_POLL`) |
+| Worker threads | **Polls run the work**: a status poll, or `/api/work`, which every open screen (queue, claim, control tower, claimant chat) calls while claims are waiting, processes them inside that request (`DRIVE_ON_POLL`). The queue list itself answers at once and shows progress |
 | Files on disk / S3 | Files live in the **same Postgres database** (`BLOB_BACKEND=db`) |
 | Local SQLite | **Postgres is required** (`DATABASE_URL` or `POSTGRES_URL`) |
 
@@ -68,7 +68,7 @@ GitHub is the source of truth: a run overwrites the same variable in Vercel. Del
 Each `GET` of the status URL leases the oldest runnable claims and processes them before answering (it starts no new claim after
 `DRIVE_BUDGET_S`, default 20 s; a claim already started always finishes, up to the 300 s function limit). Leases last 330 s, so a request that is killed hands its claim to the next poll. Several polls at once are safe: each job is leased exactly once.
 
-If nobody polls, nothing runs. For unattended processing add a Vercel Cron job (Pro plan allows every minute) that GETs `/api/claims`.
+If nobody polls, nothing runs. For unattended processing add a Vercel Cron job (Pro plan allows every minute) that GETs `/api/work`.
 
 ## Limits to know
 
@@ -77,3 +77,7 @@ If nobody polls, nothing runs. For unattended processing add a Vercel Cron job (
 - **Re-reads**: when a bill's lines disagree with its printed total, the same independent re-read runs with Azure on a cropped line (two extra calls) instead of the local OpenCV path.
 - **Accuracy**: the 20/20 gold result was measured with local Tesseract. With Azure it must be re-measured: set the three Azure/OCR variables and run `python evals/run_evals.py --pack <claims pack>`.
 - **Data residency**: Azure Central India, Vercel `bom1` and an India-region database keep claim data in India. The optional LLM is a separate decision: point `LLM_BASE_URL` at an in-region endpoint or leave `LLM_PROVIDER=none`.
+
+## Clearing test data
+
+GitHub > Actions > *Clear claims data* > Run workflow, and type every claim ID now on the site. It empties the claims, documents, chats and audit log in the live database. It changes nothing if the list is not exact, or if a claim has a decision or a legal hold.

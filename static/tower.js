@@ -100,6 +100,7 @@ const ACTION_COLOR = a => /fail|error|broken/.test(a) ? C.bad : /override|hold|r
 
 async function towerView(v) {
   const L = await api("/api/live"), A = L.awaiting, S = L.system, n = stationCounts(L);
+  if (Object.values(L.inflight || {}).some(x => x > 0)) runWaiting();
   const agreeN = L.agreement.decided ? 1 - L.agreement.overrides / L.agreement.decided : null;
   const within = Math.max(0, A.n - A.at_risk - A.breached);
   const slaColor = A.breached ? C.bad : A.at_risk ? C.warn : C.ok;

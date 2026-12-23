@@ -91,11 +91,14 @@ function render(r){
   $('#ck').innerHTML=(r.checklist||[]).map(c=>`<div class="ck ${c.state}"><i>${c.state==='done'?'✓':c.state==='needed'?'●':'○'}</i><div>${esc(c.item)}<small>${esc(c.detail||(c.state==='optional'?'optional':''))}</small></div></div>`).join('');
   $('#ref').textContent=r.stage==='submitted'?'Claim reference: '+r.claim_id:'';
   const p=r.progress,pr=$('#prog');
-  if(r.stage==='submitted'&&(r.claim_status==='queued'||r.claim_status==='processing')){pr.hidden=false;const pct=p&&p.total?Math.round(100*p.done/p.total):8;$('#pbar').style.width=pct+'%';$('#ptxt').textContent=(p&&p.step?p.step:'queued')+(p&&p.total?` ${p.done}/${p.total}`:'')}
+  if(r.stage==='submitted'&&(r.claim_status==='queued'||r.claim_status==='processing')){runWaiting();pr.hidden=false;const pct=p&&p.total?Math.round(100*p.done/p.total):8;$('#pbar').style.width=pct+'%';$('#ptxt').textContent=(p&&p.step?p.step:'queued')+(p&&p.total?` ${p.done}/${p.total}`:'')}
   else pr.hidden=true;
   clearInterval(poll);poll=null;
   if(r.stage==='submitted'&&r.claim_status!=='failed'){poll=setInterval(refresh,2500)}
 }
+// Hosts without a background worker (Vercel) read the documents inside this request; elsewhere it returns at once.
+let working=false;
+function runWaiting(){if(working)return;working=true;fetch('/api/work',{method:'POST'}).catch(()=>{}).finally(()=>{working=false})}
 async function refresh(){if(busy||!sid)return;try{const r=await fetch(`/api/intake/${sid}`);if(r.ok)render(await r.json())}catch(e){}}
 async function start(){
   if(sid){const h=await fetch(`/api/intake/${sid}/history`);if(h.ok){(await h.json()).forEach(m=>add(m.role,m.text));const r=await fetch(`/api/intake/${sid}`);if(r.ok){const j=await r.json();j.messages=[];render(j);return}}}

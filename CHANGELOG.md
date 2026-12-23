@@ -1,5 +1,13 @@
 # Changelog
 
+## Live site behaves like the README animations (23 Dec)
+Found by uploading claims to the live site in a real browser:
+- On Vercel the queue stayed on "Loading…" until a claim was finished, because the list request did the work. Screens now call `/api/work` on the side, so the queue answers at once and shows the progress.
+- On Vercel a claim sent through the claimant chat was only read if someone had an officer page open. The chat now starts the work itself.
+- The Evaluation tab was empty on Vercel: the saved reports are now deployed, and the tab says they are from a saved test run.
+- The officer assistant showed `{inr(...)}` instead of the amounts in a claim's status.
+- New manual workflow *Clear claims data* empties the live database before a fresh test.
+
 ## Claims read as ₹0 on Vercel (23 Dec)
 - Azure returns a label and its value ("Room rent" and "12,600.00") as separate pieces, so dates, diagnosis and amounts were not found. Pieces on the same row are now joined, also on tilted pages. Pages cached before this are read again.
 - With a stand-in that splits text the way Azure does, all 20 labelled claims get the right decision and amount. Accuracy with real Azure reads is still to be measured.

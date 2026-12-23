@@ -1,0 +1,27 @@
+name: Clear claims data
+# Started by hand only: Actions > Clear claims data > Run workflow. Empties the live database for a fresh test.
+on:
+  workflow_dispatch:
+    inputs:
+      claims:
+        description: "Every claim ID now on the site, separated by spaces (stops if this is not the exact list)"
+        required: true
+permissions:
+  contents: read
+concurrency: {group: reset-data}
+jobs:
+  reset:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with: {persist-credentials: false}
+      - name: Clear the database
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          CLAIMS: ${{ inputs.claims }}
+          PGCONNECT_TIMEOUT: "15"
+        run: |
+          # psql's connection message is hidden: this repo's logs are public and it can quote parts of the address
+          psql "$DATABASE_URL" -Atqc 'select 1' >/dev/null 2>&1 || { echo "::error::Cannot connect with the DATABASE_URL secret"; exit 1; }
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -v expected="$CLAIMS" -f scripts/reset_claims.sql
