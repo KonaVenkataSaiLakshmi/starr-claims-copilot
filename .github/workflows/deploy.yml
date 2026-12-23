@@ -163,9 +163,9 @@ jobs:
           [ -n "$host" ] || { echo "::error::Deployed, but no production domain was found to check"; exit 1; }
           echo "Live site: https://$host" >> "$GITHUB_STEP_SUMMARY"
           code=000
-          for _ in 1 2 3; do
+          for _ in $(seq 12); do         # the public address switches to the new version a few seconds after the deployment
             code=$(curl -s -o health.json -w '%{http_code}' --max-time 60 "https://$host/health" || true)
-            [ "$code" = 200 ] && break
+            [ "$code" = 200 ] && jq -e --arg v "$VERSION" '.version == $v' health.json >/dev/null && break
             sleep 5
           done
           [ "$code" = 200 ] || { echo "::error::Deployed, but https://$host/health returned HTTP $code. See the function logs in Vercel."; exit 1; }

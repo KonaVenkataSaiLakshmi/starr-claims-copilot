@@ -210,6 +210,7 @@ def parse_azure(result: dict, img_w: int) -> list[OcrLine]:
     scale = (img_w / pg["width"]) if pg.get("width") and pg.get("unit") != "pixel" else 1.0
     words = pg.get("words") or []
     out: list[OcrLine] = []
+    slopes: list[tuple[float, float]] = []                             # (slope of the top edge, width) of each piece
     for ln in pg.get("lines") or []:
         text = (ln.get("content") or "").strip()
         poly = ln.get("polygon") or []
@@ -222,8 +223,44 @@ def parse_azure(result: dict, img_w: int) -> list[OcrLine]:
         confs = [w["confidence"] for w in words if "confidence" in w and lo <= (w.get("span") or {}).get("offset", -1) < hi]
         conf = 100 * (sum(confs) / len(confs)) if confs else 80.0
         out.append(OcrLine(text, left, top, max(1, int((max(xs) - min(xs)) * scale)), max(1, int((max(ys) - min(ys)) * scale)), round(conf, 1)))
-    out.sort(key=lambda x: (x.top, x.left))
-    return out
+        if xs[1] > xs[0]:
+            slopes.append(((ys[1] - ys[0]) / (xs[1] - xs[0]), xs[1] - xs[0]))
+    return _join_rows(out, _tilt(slopes))
+
+
+def _tilt(slopes: list[tuple[float, float]]) -> float:
+    """Page tilt as a slope: the width-weighted median, so long lines decide and short ones cannot skew it."""
+    half, seen = sum(w for _, w in slopes) / 2, 0.0
+    for m, w in sorted(slopes):
+        seen += w
+        if seen >= half:
+            return m
+    return 0.0
+
+
+def _join_rows(pieces: list[OcrLine], tilt: float) -> list[OcrLine]:
+    """Azure returns a table row or a "Label:   value" pair as separate pieces; the parsers expect whole rows, as tesseract gives.
+    Pieces whose centres line up once the page tilt is removed become one line, left to right."""
+    def level(p: OcrLine) -> float:
+        return p.top + p.height / 2 - tilt * (p.left + p.width / 2)
+
+    def true_height(p: OcrLine) -> float:                              # a tilted piece has a taller box than its text
+        return max(1.0, p.height - abs(tilt) * p.width)
+
+    rows: list[list[OcrLine]] = []
+    for p in sorted(pieces, key=level):
+        if rows and level(p) - level(rows[-1][0]) <= 0.5 * min(true_height(p), true_height(rows[-1][0])):
+            rows[-1].append(p)
+        else:
+            rows.append([p])
+    out = []
+    for row in rows:
+        row.sort(key=lambda p: p.left)
+        left, top = min(p.left for p in row), min(p.top for p in row)
+        n = sum(len(p.text) for p in row)
+        out.append(OcrLine(" ".join(p.text for p in row), left, top, max(p.left + p.width for p in row) - left,
+                           max(p.top + p.height for p in row) - top, round(sum(p.conf * len(p.text) for p in row) / n, 1)))
+    return out                                                         # already top to bottom
 
 
 def _azure_read(image: Path, img_w: int, http=None, sleep=None) -> list[OcrLine]:
@@ -271,7 +308,7 @@ def ocr_image(image: Path, langs: str = "eng", cache=None, hindi: bool = True) -
         from .storage import DirCache
         cache = DirCache(Path(cache))
     engine = ENGINE["name"]
-    key = f"{sha256_file(image)}-{langs}{'-hi' if hindi else ''}-v3" + ("" if engine == "tesseract" else f"-{engine}")
+    key = f"{sha256_file(image)}-{langs}{'-hi' if hindi else ''}-v3" + ("" if engine == "tesseract" else f"-{engine}-rows")
     hit = cache.get(key) if cache else None
     if hit:
         d = json.loads(hit)

@@ -1,5 +1,10 @@
 # Changelog
 
+## Claims read as ₹0 on Vercel (23 Dec)
+- Azure returns a label and its value ("Room rent" and "12,600.00") as separate pieces, so dates, diagnosis and amounts were not found. Pieces on the same row are now joined, also on tilted pages. Pages cached before this are read again.
+- With a stand-in that splits text the way Azure does, all 20 labelled claims get the right decision and amount. Accuracy with real Azure reads is still to be measured.
+- The pipeline waits for the public address to switch to the new version before judging it.
+
 ## Tabs, a faster live feed, and versions (23 Dec)
 - Fixed: Control Tower could draw over another tab when its reply arrived late (seen on Vercel, where the feed took 5 to 7 s). Each tab now has its own element and refreshes only after the previous reply.
 - `/api/live` runs in one database transaction instead of about 20.

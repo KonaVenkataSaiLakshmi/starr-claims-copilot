@@ -98,13 +98,33 @@ AZURE_PAGE = {"status": "succeeded", "analyzeResult": {"pages": [{
 
 
 def test_azure_result_becomes_ocr_lines():
+    """Azure returns the label and the amount of one table row as two pieces; the parsers need the whole row."""
     from app.ocr import parse_azure
     lines = parse_azure(AZURE_PAGE, 1000)
-    assert [ln.text for ln in lines] == ["Room Rent", "13500"]
-    assert lines[0].bbox == [100, 200, 200, 40] and 96 <= lines[0].conf <= 98 and lines[1].conf == 90.0
+    assert [ln.text for ln in lines] == ["Room Rent 13500"]
+    assert lines[0].bbox == [100, 200, 700, 40] and 93 <= lines[0].conf <= 97
     inch = json.loads(json.dumps(AZURE_PAGE))
     inch["analyzeResult"]["pages"][0].update(unit="inch", width=10)
     assert parse_azure(inch, 1000)[0].left == 10000                              # inch -> pixels by the page-width ratio
+
+
+@pytest.mark.parametrize("tilt", [0, 0.035, -0.035])                             # about two degrees either way, as in phone photos
+def test_azure_rows_are_joined_on_tilted_pages_and_read_as_a_bill(tilt):
+    from app.extract import parse_page
+    from app.ocr import OcrPage, parse_azure
+
+    def piece(text, x, y, w, h=30):
+        y0, y1 = y + tilt * x, y + tilt * (x + w)
+        return {"content": text, "polygon": [x, y0, x + w, y1, x + w, y1 + h, x, y0 + h], "spans": []}
+    rows = [("Admitted:", "2026-10-04"), ("Discharged:", "2026-10-07"), ("Particulars", "Amount (Rs)"), ("Room rent", "12,600.00"),
+            ("Pharmacy", "8,700.00"), ("TOTAL", "21,300.00")]
+    pieces = [piece("FINAL BILL / INVOICE", 100, 100, 500)]
+    for n, (a, b) in enumerate(rows):
+        pieces += [piece(b, 1100, 200 + 48 * n, 200), piece(a, 100, 200 + 48 * n, 250)]
+    lines = parse_azure({"pages": [{"unit": "pixel", "width": 1654, "height": 2339, "words": [], "lines": pieces}]}, 1654)
+    assert [ln.text for ln in lines] == ["FINAL BILL / INVOICE"] + [f"{a} {b}" for a, b in rows]
+    page = parse_page(OcrPage("b.png", 1, "b.png", 1654, 2339, lines), 0)
+    assert page.doc_type == "bill" and str(page.printed_total) == "21300.00" and len(page.items) == 2
 
 
 class FakeHttp:
@@ -143,7 +163,7 @@ def test_azure_read_retries_429_and_polls_until_done(tmp_path):
                         [R(200, {"status": "running"}), R(200, AZURE_PAGE)])
         waits = []
         lines = ocr._azure_read(_png(tmp_path), 1000, http=http, sleep=waits.append)
-        assert [ln.text for ln in lines] == ["Room Rent", "13500"] and waits[0] == 1.0
+        assert [ln.text for ln in lines] == ["Room Rent 13500"] and waits[0] == 1.0
         assert "documentintelligence/documentModels/prebuilt-read:analyze" in http.calls[0][1]
         with pytest.raises(RuntimeError, match="rejected"):
             ocr._azure_read(_png(tmp_path), 1000, http=FakeHttp([R(401, {"error": "bad key"})], []), sleep=lambda s: None)
