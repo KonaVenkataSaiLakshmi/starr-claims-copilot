@@ -1,4 +1,6 @@
-# Setup walkthrough, step by step
+# Walkthrough
+
+[Setup](#0-what-you-need) · [Using it](#using-it) · [When something looks wrong](#when-something-looks-wrong) · [Walkthrough questions](#walkthrough-questions)
 
 Three ways to run it. Pick one; each ends with the same check: `GET /health` and one claim processed.
 
@@ -67,7 +69,7 @@ Follow [VERCEL.md](VERCEL.md): Azure OCR + Postgres, set the environment variabl
 | Read the reasoning | open the claim: **Policy calculation** shows each deduction with its clause; **Fields** links each value to the page it came from |
 | See why it was held | **Signals** lists fraud flags with the page they were found on |
 | Decide | **Confirm** the recommended decision or **Override** with a reason; both are written to the audit log, then pushed to the core once (idempotent `RequestId`) |
-| Ask about a claim | **Assistant** (bottom right): a patient name, claim id or policy number; "prescriptions", "audit", "which claims have pantoprazole" |
+| Ask about a claim | **Officer chatbot** (bottom right): a patient name, claim id or policy number; "prescriptions", "audit", "which claims have pantoprazole" |
 | Machine-readable record | claim tab **Metadata**: collapsible JSON of everything that was extracted and decided |
 
 ### The automated test hook
@@ -90,3 +92,35 @@ curl $HOST/api/eval/claims/C1/status
 | Port 8000 busy | an old server is still running | `pkill -f "uvicorn app.main"` and start again |
 | `tesseract: not found` | local OCR needs the binary | install it (section 0), or use Azure (`OCR_ENGINE=azure`) |
 | Compose: `set POSTGRES_PASSWORD in .env` | secrets are required, no defaults | fill them in `.env` |
+
+## Walkthrough questions
+
+**1. Which decisions are kept out of the LLM, and why?**
+
+| Kept out of the LLM | Decided by | Why |
+|---|---|---|
+| Every amount: room rent, co-pay, sub-limits, non-payable items | rules engine, exact decimals | the same claim must always give the same rupee figure |
+| Approve, partial, reject or query | rules engine | a decision must rest on a clause that can be shown and appealed |
+| Fraud signals | checks in code, each read twice | an accusation needs evidence, not a guess |
+| Whether a person must look | fixed conditions in the rules file | a document must not be able to talk its way past a check |
+| Status given to claimants | fixed sentences from the stored status | nothing can be invented or leaked |
+
+The LLM reads the deciding clauses as a second reader, words explanations and answers officers' open questions. If it disagrees with the rules, the claim goes to a person. It can stop an automatic decision; it can never make one or change an amount.
+
+**2. How can an officer trust a number?**
+
+- **See it:** click a figure and its place on the scanned page is highlighted, with the reading confidence.
+- **Follow it:** each bill line shows billed, payable, the reason and the policy clause. The lines add up to the total.
+- **It was checked:** the bill's lines are compared with its printed total. A mismatch goes to a person.
+- **Repeat it:** each result keeps its rules version, and "what if the room was 4000 per day?" runs the same rules again.
+- **Prove it:** 20 of 20 labelled claims are exact to the rupee, and the audit trail shows any later tampering.
+
+**3. How was the change request handled?**
+
+No change request had been received by 23 December 2026: there was none in the sandbox or the claims pack. The system is prepared for one, and the change was rehearsed:
+
+1. Copy the rules file to a new dated version, then add the claim type or co-pay with its clause. The old version stays as it was.
+2. Add test claims for the new rule and run the evaluations again, before and after.
+3. Record the result in the changelog and deploy. Older claims keep the version they were decided with.
+
+`tests/test_change_request.py` does step 1 with a new claim type and a new co-pay. [Full steps](CHANGE_REQUESTS.md)

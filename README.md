@@ -15,7 +15,7 @@ Code calculates every amount and decision. A language model is the second reader
 
 </div>
 
-[Architecture](#high-level-architecture) · [Results](#results) · [Feature status](#feature-status) · [Product tour](#product-tour) · [Tech stack](#tech-stack) · [How it works](#how-it-works) · [Run it](#install-build-run) · [Test logins](#test-logins) · [Configuration](#configuration-and-secrets) · [API](#api-and-test-hook) · [Tests](#tests-and-results) · [Walkthrough questions](#walkthrough-questions) · [Limits](#known-limits) · [Docs](#documentation)
+[Architecture](#high-level-architecture) · [Results](#results) · [Feature status](#feature-status) · [Product tour](#product-tour) · [Tech stack](#tech-stack) · [How it works](#how-it-works) · [Run it](#install-build-run) · [Test logins](#test-logins) · [Configuration](#configuration-and-secrets) · [API](#api-and-test-hook) · [Tests](#tests-and-results) · [Limits](#known-limits) · [AI usage](#ai-usage-log) · [Docs](#documentation)
 
 ## High-level architecture
 
@@ -263,21 +263,66 @@ For the policy core, use the sandbox login from the brief in `SOAP_USER` and `SO
 
 Secrets come only from the environment: `.env` locally (never committed), GitHub and Vercel secrets online. A test fails the build if one is committed.
 
-<details><summary><b>Main settings</b></summary>
+```bash
+cp .env.example .env          # then fill in the values you need
+```
 
-| Setting | For |
+**Needed for the full flow** (🔒 = secret)
+
+| Key | Description |
 |---|---|
-| `SOAP_URL`, `SOAP_USER`, `SOAP_PASSWORD` | the policy core; without it every claim is a query |
-| `LLM_PROVIDER`, `LLM_API_KEY`, `LLM_MODEL`, `LLM_BASE_URL` | clause review and open questions; without it no claim is decided automatically |
-| `DATABASE_URL` | PostgreSQL; empty means SQLite |
-| `OCR_ENGINE`, `AZURE_DI_ENDPOINT`, `AZURE_DI_KEY`, `AZURE_DI_TPS` | reading; Azure is required on Vercel. The last is the calls a second your tier allows (free: 1) |
-| `ENABLE_EVAL_API` | the automated test hook |
-| `OFFICER_TOKEN` | protects officer endpoints; set it for anything but a demonstration |
-| `DATA_NOTICE` | what the claimant chatbot says about where documents are kept |
+| `SOAP_URL`, `SOAP_USER`, `SOAP_PASSWORD` 🔒 | address and login of the policy core. Without them every claim is a query |
+| `LLM_PROVIDER` | `groq`, `anthropic`, `openai` (any compatible service) or `none`. With `none`, no claim is decided automatically |
+| `LLM_API_KEY` 🔒 | key of that service |
+| `LLM_MODEL`, `LLM_BASE_URL` | model name (empty = `openai/gpt-oss-120b` for Groq) and address, for a service in your region |
+| `AZURE_DI_ENDPOINT`, `AZURE_DI_KEY` 🔒 | Azure Document Intelligence. Required on Vercel; elsewhere Tesseract reads the pages without them |
+| `DATABASE_URL` 🔒 | PostgreSQL address. Empty = a SQLite file |
+| `ENABLE_EVAL_API` | `true` turns on the automated test hook |
+| `POSTGRES_USER`, `POSTGRES_PASSWORD` 🔒, `MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD` 🔒 | Docker Compose only: logins it creates for the database and file store |
 
-All of them: [docs/SECRETS.md](docs/SECRETS.md) and [.env.example](.env.example).
+<details><summary><b>All other keys in <code>.env.example</code></b></summary>
+
+| Key | Default in the file | Description |
+|---|---|---|
+| **Access** | | |
+| `OFFICER_TOKEN` 🔒 | empty | protects officer endpoints; set it for anything but a demonstration |
+| `PUBLIC_BASE_URL` | empty | address used in returned links; empty = the address of the request |
+| `DOWNLOAD_ALLOW_HOSTS` | empty | hosts the test hook may download from; empty = any public host |
+| **Decisions** | | |
+| `CORE_FALLBACK` | `query` | when the core gives no member data: `query`, or `assume_eligible` for a local demo only |
+| `SOAP_PUSH_DECISIONS` | `true` | send decisions to the core |
+| `RULES_VERSION` | `latest` | rules file to use |
+| `RULES_SELECTION` | `latest` | `admission_date` uses the rules in force on the admission date |
+| **Reading** | | |
+| `OCR_ENGINE` | empty | `tesseract` or `azure`; empty = Azure when its keys are set |
+| `OCR_LANGS` | `eng` | Tesseract languages |
+| `AZURE_DI_TPS` | `1` | calls a second your Azure tier allows |
+| **Running** | | |
+| `DATA_DIR`, `SCRATCH_DIR` | `./data`, empty | folders for data and for working files |
+| `WORKER_THREADS` | `2` | claims processed at the same time by one worker |
+| `RUN_WORKER` | `true` | `false` when workers run as their own service |
+| `DB_POOL_SIZE` | `10` | database connections kept open |
+| **Files** | | |
+| `BLOB_BACKEND`, `BLOB_DIR` | `local`, empty | where files are kept: `local` folder, `s3` or `db` |
+| `S3_ENDPOINT`, `S3_BUCKET`, `S3_REGION`, `S3_SSE` | empty | S3 or MinIO address, bucket, region and encryption |
+| `S3_ACCESS_KEY` 🔒, `S3_SECRET_KEY` 🔒 | empty | S3 or MinIO login |
+| `OCR_CACHE_BACKEND` | empty | where reading results are cached: `dir` or `blob` |
+| `PAGE_JPEG_QUALITY` | `80` | quality of stored page pictures |
+| **How long things are kept** | | |
+| `RETAIN_ORIGINALS_DAYS` | `2555` | original documents, after the decision (about 7 years) |
+| `RETAIN_PAGES_DAYS`, `RETAIN_OCR_DAYS` | `90`, `14` | page pictures and reading results; both can be made again |
+| `CHAT_HISTORY_DAYS` | `30` | how long old chats can be reopened |
+| `RETENTION_INTERVAL_H` | `0` | hours between clean-ups; `0` = run `python -m app.retention` yourself |
+| `DATA_NOTICE` | empty | what the claimant chatbot says about where documents are kept |
+| **Extras** | | |
+| `EVENT_SINK` | `none` | send audit events to `log` or `kafka` |
+| `KAFKA_BOOTSTRAP`, `KAFKA_TOPIC`, `KAFKA_SECURITY` | empty | Kafka address, topic and security mode |
+| `KAFKA_API_KEY` 🔒, `KAFKA_API_SECRET` 🔒 | empty | Kafka login |
+| `SKILLS_DIR` | empty | folder with extra officer chatbot skills |
 
 </details>
+
+Where to set secrets for each kind of install: [docs/SECRETS.md](docs/SECRETS.md)
 
 ## API and test hook
 
@@ -354,38 +399,6 @@ One worker handled 395 claims an hour through the API. With 200,000 claims store
 
 </details>
 
-## Walkthrough questions
-
-**1. Which decisions are kept out of the LLM, and why?**
-
-| Kept out of the LLM | Decided by | Why |
-|---|---|---|
-| Every amount: room rent, co-pay, sub-limits, non-payable items | rules engine, exact decimals | the same claim must always give the same rupee figure |
-| Approve, partial, reject or query | rules engine | a decision must rest on a clause that can be shown and appealed |
-| Fraud signals | checks in code, each read twice | an accusation needs evidence, not a guess |
-| Whether a person must look | fixed conditions in the rules file | a document must not be able to talk its way past a check |
-| Status given to claimants | fixed sentences from the stored status | nothing can be invented or leaked |
-
-The LLM reads the deciding clauses as a second reader, words explanations and answers officers' open questions. If it disagrees with the rules, the claim goes to a person. It can stop an automatic decision; it can never make one or change an amount.
-
-**2. How can an officer trust a number?**
-
-- **See it:** click a figure and its place on the scanned page is highlighted, with the reading confidence.
-- **Follow it:** each bill line shows billed, payable, the reason and the policy clause. The lines add up to the total.
-- **It was checked:** the bill's lines are compared with its printed total. A mismatch goes to a person.
-- **Repeat it:** each result keeps its rules version, and "what if the room was 4000 per day?" runs the same rules again.
-- **Prove it:** 20 of 20 labelled claims are exact to the rupee, and the audit trail shows any later tampering.
-
-**3. How was the change request handled?**
-
-No change request had been received by 23 December 2026: there was none in the sandbox or the claims pack. The system is prepared for one, and the change was rehearsed:
-
-1. Copy the rules file to a new dated version, then add the claim type or co-pay with its clause. The old version stays as it was.
-2. Add test claims for the new rule and run the evaluations again, before and after.
-3. Record the result in the changelog and deploy. Older claims keep the version they were decided with.
-
-`tests/test_change_request.py` does step 1 with a new claim type and a new co-pay. [Full steps](docs/CHANGE_REQUESTS.md)
-
 ## Choices and their limits
 
 <details><summary><b>What was chosen over what, and the cost</b></summary>
@@ -413,6 +426,17 @@ All decisions: [docs/DECISIONS.md](docs/DECISIONS.md).
 - **Injection detection** knows English patterns only. The other protections do not depend on it.
 - **Files on Vercel** are limited to 25 MB each. `.doc`, `.xls`, `.odt` and `.rtf` need the Docker install, or a PDF.
 
+## AI usage log
+
+| Where | Tool | Used for | How it was checked |
+|---|---|---|---|
+| First version, 22 December | Claude | first code, tests and documents | the 20 labelled claims |
+| Development, from 23 December | Claude Code (Claude Opus 5.6) | code, tests, deployment, debugging, documents, screen recordings. These commits carry a `Co-Authored-By: Claude` line | tests on every push; labelled claims; checks on the live site |
+| Inside the product | Groq `gpt-oss-120b` | clause review and open officer questions | quotes, numbers and names must be found in the source; it cannot change an amount |
+| Inside the product | Azure Document Intelligence, Tesseract | reading scanned pages | totals are compared with the bill lines; doubtful pages go to an officer |
+
+The author set the requirements, chose the services, tested the screens and directed the corrections.
+
 ## Documentation
 
 | | |
@@ -423,5 +447,6 @@ All decisions: [docs/DECISIONS.md](docs/DECISIONS.md).
 | [docs/DECISIONS.md](docs/DECISIONS.md) | choices, alternatives and their cost |
 | [docs/TESTING.md](docs/TESTING.md), [docs/SCALE.md](docs/SCALE.md) | tests, evaluation, load, capacity |
 | [docs/CHANGE_REQUESTS.md](docs/CHANGE_REQUESTS.md) | how a mid-week rule change is made |
-| [docs/VERCEL.md](docs/VERCEL.md), [docs/OPERATIONS.md](docs/OPERATIONS.md), [docs/SECRETS.md](docs/SECRETS.md), [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md) | running it |
+| [docs/VERCEL.md](docs/VERCEL.md), [docs/OPERATIONS.md](docs/OPERATIONS.md), [docs/SECRETS.md](docs/SECRETS.md) | running it |
+| [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md) | setup step by step, and the walkthrough questions with answers |
 | [CHANGELOG.md](CHANGELOG.md) | what changed and when |
