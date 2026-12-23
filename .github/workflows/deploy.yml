@@ -67,6 +67,22 @@ jobs:
         with: {node-version: "24"}
       - run: npm install --global vercel@69
 
+      - name: Check that the database address works
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          [ -n "$DATABASE_URL" ] || { echo "DATABASE_URL is not set in GitHub; relying on POSTGRES_URL in Vercel"; exit 0; }
+          # psql's own message is hidden: this repo's logs are public and it can quote parts of the address
+          case "$DATABASE_URL" in
+            postgres://*@*/*|postgresql://*@*/*) ;;
+            *) echo "::error::The DATABASE_URL secret is not a full postgresql://user:password@host/database address. Nothing was changed on Vercel."; exit 1 ;;
+          esac
+          for _ in 1 2 3; do
+            if PGCONNECT_TIMEOUT=15 psql "$DATABASE_URL" -Atqc 'select 1' >/dev/null 2>&1; then echo "database answers"; exit 0; fi
+            sleep 3
+          done
+          echo "::error::Cannot connect with the DATABASE_URL secret (wrong host, password or database). Nothing was changed on Vercel."; exit 1
+
       - name: Copy secrets to Vercel
         env:
           # required
@@ -109,16 +125,20 @@ jobs:
           echo "url=$url" >> "$GITHUB_OUTPUT"
           echo "Deployed: $url" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Check /health
-        env:
-          URL: ${{ steps.deploy.outputs.url }}
+      - name: Check /health on the public address
         run: |
-          code=$(curl -s -o health.json -w '%{http_code}' --retry 5 --retry-all-errors --max-time 60 "$URL/health" || true)
-          case "$code" in
-            200) ;;
-            30?|401|403) echo "::warning::$URL is behind Vercel Deployment Protection, so /health was not checked. Open it on the production domain."; exit 0 ;;
-            *) echo "::error::/health returned HTTP $code"; exit 1 ;;
-          esac
-          jq '{status, core, secrets_set, database, blobs, ocr_engine, setup_warnings}' health.json
+          # The per-deployment URL sits behind Vercel's login, so use the project's production domain
+          host=$(curl -fsS -H "Authorization: Bearer $VERCEL_TOKEN" "https://api.vercel.com/v9/projects/$VERCEL_PROJECT_ID/domains?teamId=$VERCEL_ORG_ID" \
+            | jq -r '[.domains[] | select(.verified and .redirect == null and .gitBranch == null)][0].name // empty')
+          [ -n "$host" ] || { echo "::error::Deployed, but no production domain was found to check"; exit 1; }
+          echo "Live site: https://$host" >> "$GITHUB_STEP_SUMMARY"
+          code=000
+          for _ in 1 2 3; do
+            code=$(curl -s -o health.json -w '%{http_code}' --max-time 60 "https://$host/health" || true)
+            [ "$code" = 200 ] && break
+            sleep 5
+          done
+          [ "$code" = 200 ] || { echo "::error::Deployed, but https://$host/health returned HTTP $code. See the function logs in Vercel."; exit 1; }
+          jq '{status, llm, core, secrets_set, database, blobs, ocr_engine, setup_warnings}' health.json
           jq -e '.status == "ok" and .database == "postgresql" and .ocr_engine == "azure" and (.setup_warnings | length) == 0' health.json >/dev/null \
             || { echo "::error::Deployed, but the setup is incomplete (see setup_warnings above)"; exit 1; }
