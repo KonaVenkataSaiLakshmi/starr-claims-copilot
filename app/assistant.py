@@ -71,8 +71,11 @@ class Reply(BaseModel):
 
 
 def _names_a_number(text: str) -> bool:
-    """"what's 650?" is a question about the claim. Claim ids and policy numbers (CLM001, HID-12, STH2400074, WEB-20261223-8A78B3) are not amounts."""
-    return bool(re.search(r"(?<![\w-])(?:₹|rs\.?|inr)?\s*\d[\d,]*(?:\.\d+)?(?![\w-])", re.sub(r"\b[A-Za-z]{2,}[\s-]?\d[\w-]*", " ", re.sub(r"(?i)\b(rs|inr)\.?\s*(?=\d)", "₹", text)), re.I))
+    """"what is 650?" is a question about the claim. The digits of claim ids and policy numbers (CLM001, clm 001, STH2400074) are not amounts."""
+    from .retrieval import POLICY
+    rest = re.sub(r"(?i)\b(rs|inr)\.?\s*(?=\d)", " ", text)
+    rest = re.sub(r"(?i)\b(clm|web|hid|sth|claim|policy)(\s+(id|no|number))?[\s:#-]*\d[\w-]*", " ", CLAIM_ID.sub(" ", POLICY.sub(" ", rest)))
+    return re.search(r"(?<![\w-])\d", rest) is not None
 
 
 def _strong_names(text: str) -> list[str]:

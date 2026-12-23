@@ -93,12 +93,13 @@ def test_skills_are_pluggable_and_self_describing(client):
 
 def test_a_number_is_a_question_but_an_id_is_not(client):
     from app.assistant import _names_a_number
-    assert all(map(_names_a_number, ("what's 650?", "650", "₹650?", "what is Rs 650 in CLM001", "what is 51,300?", "inr 250")))
-    assert not any(map(_names_a_number, ("CLM001", "clm 001", "STH2400074", "WEB-20261223-8A78B3", "CLM-20261223-FE63D2", "HID012", "Geeta Menon")))
+    assert all(map(_names_a_number, ("what's 650?", "what is 650?", "what is 650 in CLM001?", "why 650", "650", "₹650?", "what is Rs 650 in CLM001", "what is 51,300?", "inr 250")))
+    assert not any(map(_names_a_number, ("CLM001", "clm 001", "STH2400074", "WEB-20261223-8A78B3", "CLM-20261223-FE63D2", "HID012", "claim 12", "policy number STH 2400074", "Geeta Menon")))
     c = client.get("/api/claims/CLM004/report", headers=H).json()["calculation"]
     sid = ask(client, "CLM004")["session_id"]
-    j = ask(client, f"what's {c['billed']:.0f}?", sid)
-    assert j["skill"] == "ask_documents" and "total billed" in j["answer"] and j["focus"][0]["claim_id"] == "CLM004"
+    for q in (f"what's {c['billed']:.0f}?", f"what is {c['billed']:.0f} in CLM004?", f"what is {c['billed']:.0f}?"):
+        j = ask(client, q, sid)
+        assert j["skill"] == "ask_documents" and "total billed" in j["answer"] and j["focus"][0]["claim_id"] == "CLM004"
 
 
 def test_document_answers_come_with_page_previews(client):
