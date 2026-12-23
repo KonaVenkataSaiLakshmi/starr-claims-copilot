@@ -97,6 +97,7 @@ function addCards(docs){(docs||[]).forEach((d,i)=>{if(shownDocs.has(d.ref))retur
 function render(r){
   (r.messages||[]).forEach(m=>add('bot',m));addCards(r.docs);
   $('#chips').innerHTML='';(r.chips||[]).forEach(c=>{const b=document.createElement('button');b.type='button';b.className='chip';b.textContent=c.label;b.onclick=()=>send(c.send);$('#chips').appendChild(b)});
+  if((r.messages||[]).length)$('#log').scrollTop=1e9;
   $('#ck').innerHTML=(r.checklist||[]).map(c=>`<div class="ck ${c.state}"><i>${c.state==='done'?'✓':c.state==='needed'?'●':'○'}</i><div>${esc(c.item)}<small>${esc(c.detail||(c.state==='optional'?'optional':''))}</small></div></div>`).join('');
   $('#ref').textContent=r.stage==='submitted'?'Claim reference: '+r.claim_id:'';
   const p=r.progress,pr=$('#prog');
@@ -157,6 +158,7 @@ async function officerAsk(text){
     asid=j.session_id;localStorage.setItem('starr_asst',asid);Chats.touch('assistant',asid,Chats.get('assistant',asid)?null:text);past.refresh();
     const d=add('bot','');d.innerHTML=linkify(j.answer);
     if(j.followups&&j.followups.length){$('#chips').innerHTML='';j.followups.forEach(f=>{const b=document.createElement('button');b.type='button';b.className='chip';b.textContent=f;b.onclick=()=>send(f);$('#chips').appendChild(b)})}
+    d.scrollIntoView({block:d.offsetHeight>$('#log').clientHeight?'start':'end'});     // after the buttons have taken their space
   }catch(e){ty.remove();add('bot','I could not reach the server.')}
   finally{busy=false;$('#go').disabled=false;$('#t').focus()}
 }
