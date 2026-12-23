@@ -15,6 +15,7 @@ venv
 node_modules
 data
 tests
+samples
 evals
 scripts
 docs/images

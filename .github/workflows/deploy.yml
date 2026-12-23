@@ -1,6 +1,6 @@
 # CI/CD: every pull request and push is tested and built; a push to main is then deployed to Vercel.
-#   test   - full suite on plain Python (as on Vercel) with PostgreSQL 18; sample-claim tests skip because the claims pack is not in the repo
-#   build  - the Docker image builds, starts and answers /health
+#   test   - the suite on plain Python (as on Vercel) with PostgreSQL 18; tests that read claims skip here, they need the image's OCR
+#   build  - the Docker image builds, starts and answers /health, then runs the whole suite on the claims in samples/
 #   deploy - main only: copy secrets from GitHub to Vercel (Production), deploy, check /health
 # GitHub secrets are the source of truth: each run overwrites the same-named Vercel variables.
 name: CI/CD
@@ -36,11 +36,17 @@ jobs:
 
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:18
+        env: {POSTGRES_USER: ci, POSTGRES_PASSWORD: ci, POSTGRES_DB: ci}
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U ci" --health-interval 5s --health-timeout 3s --health-retries 20
     steps:
       - uses: actions/checkout@v7
         with: {persist-credentials: false}
-      - run: docker build --build-arg WITH_OFFICE=0 -t starr-claims:ci .
+      - run: docker build -t starr-claims:ci .
       - name: Start the image and check /health
         run: |
           docker run -d --name app -p 8000:8000 starr-claims:ci
@@ -49,6 +55,12 @@ jobs:
             sleep 2
           done
           docker logs app; echo "::error::The image did not answer /health within a minute"; exit 1
+      - name: Run the whole suite on the sample claims
+        run: |
+          docker stop app
+          docker run --rm -u 0 --network host -v "$PWD:/repo:ro" -e CLAIMS_PACK=/w/samples \
+            -e TEST_PG_URL='postgresql://ci:ci@localhost:5432/ci?sslmode=disable' starr-claims:ci \
+            sh -c 'apt-get update -qq && apt-get install -y -qq fonts-freefont-ttf >/dev/null && cp -r /repo /w && cd /w && pip install -q -r requirements-dev.txt && python -m pytest -q -rfs --durations=5'
 
   deploy:
     needs: [test, build]

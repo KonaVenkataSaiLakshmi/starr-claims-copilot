@@ -1,5 +1,8 @@
 # Changelog
 
+## Sample claims for the pipeline (23 Dec)
+- `samples/`: six fictional claims, so the tests that read claims now run on GitHub inside the Docker image. They are not uploaded to Vercel.
+
 ## CI/CD pipeline (23 Dec)
 - `.github/workflows/deploy.yml`: tests with PostgreSQL 18 and a Docker build with a `/health` check on every pull request and push; a push to `main` then copies the GitHub secrets to Vercel, deploys and checks `/health`. Vercel's own deploy-on-push is off.
 

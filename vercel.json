@@ -6,7 +6,7 @@
     "api/index.py": {
       "maxDuration": 300,
       "includeFiles": "{static/**,rules/**,policies/**,skills/**,docs/REQUIREMENTS.md}",
-      "excludeFiles": "{tests/**,evals/**,scripts/**,docs/images/**,data/**,node_modules/**,**/__pycache__/**,.git/**}"
+      "excludeFiles": "{tests/**,samples/**,evals/**,scripts/**,docs/images/**,data/**,node_modules/**,**/__pycache__/**,.git/**}"
     }
   },
   "rewrites": [{ "source": "/(.*)", "destination": "/api/index" }],

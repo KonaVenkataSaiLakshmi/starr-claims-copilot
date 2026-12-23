@@ -47,8 +47,8 @@ Set these under **Settings > Secrets and variables > Actions**:
 | Secrets, optional | `DATABASE_URL` (unless a Vercel Marketplace database already sets `POSTGRES_URL`), `LLM_API_KEY`, `OFFICER_TOKEN` (the workbench does not send this token yet, so setting it blocks the workbench) |
 | Variables, optional | `ENABLE_EVAL_API`, `SOAP_PUSH_DECISIONS`, `LLM_PROVIDER`, `LLM_MODEL`, `LLM_BASE_URL` |
 
-Pull requests run the tests and the build but never deploy. Tests that need the sample claims skip there, because the claims pack is
-not in the repo; run those locally with `CLAIMS_PACK` set.
+Pull requests run the tests and the build but never deploy. The build step also runs the claim tests on the six claims
+in `samples/`; for the full accuracy check, run the evals locally on the whole claims pack.
 
 GitHub is the source of truth: a run overwrites the same variable in Vercel. Deleting a secret in GitHub does not delete it in Vercel.
 

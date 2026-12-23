@@ -1,0 +1,32 @@
+[
+ {
+  "claim_id": "CLM004",
+  "decision": "approve",
+  "payable_amount": 35700,
+  "reason": "Payable as per policy",
+  "policy_clauses": [
+   "5.1"
+  ],
+  "patient_name": "Lalitha Bhatt",
+  "admission_date": "2026-10-04",
+  "discharge_date": "2026-10-07",
+  "diagnosis": "Typhoid fever",
+  "total_billed": 35950
+ },
+ {
+  "claim_id": "CLM008",
+  "decision": "query",
+  "payable_amount": 43743,
+  "reason": "Bill total does not match its line items (clause 7.4); Payable as per policy",
+  "policy_clauses": [
+   "4.1",
+   "4.2",
+   "5.1"
+  ],
+  "patient_name": "Arvind Rao",
+  "admission_date": "2026-11-17",
+  "discharge_date": "2026-11-22",
+  "diagnosis": "Dengue fever",
+  "total_billed": 57250
+ }
+]
