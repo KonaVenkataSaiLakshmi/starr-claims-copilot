@@ -15,7 +15,7 @@ Code calculates every amount and decision. A language model is the second reader
 
 </div>
 
-[Architecture](#high-level-architecture) · [Results](#results) · [Feature status](#feature-status) · [Product tour](#product-tour) · [Tech stack](#tech-stack) · [How it works](#how-it-works) · [Run it](#install-build-run) · [Test logins](#test-logins) · [Configuration](#configuration-and-secrets) · [API](#api-and-test-hook) · [Tests](#tests-and-results) · [Walkthrough questions](#walkthrough-questions) · [Limits](#known-limits) · [AI usage](#ai-usage-log) · [Docs](#documentation)
+[Architecture](#high-level-architecture) · [Results](#results) · [Feature status](#feature-status) · [Product tour](#product-tour) · [Tech stack](#tech-stack) · [How it works](#how-it-works) · [Run it](#install-build-run) · [Test logins](#test-logins) · [Configuration](#configuration-and-secrets) · [API](#api-and-test-hook) · [Tests](#tests-and-results) · [Walkthrough questions](#walkthrough-questions) · [Limits](#known-limits) · [Docs](#documentation)
 
 ## High-level architecture
 
@@ -412,17 +412,6 @@ All decisions: [docs/DECISIONS.md](docs/DECISIONS.md).
 - **Hindi.** Printed Hindi is read and always checked by a person. Handwritten Hindi is not supported.
 - **Injection detection** knows English patterns only. The other protections do not depend on it.
 - **Files on Vercel** are limited to 25 MB each. `.doc`, `.xls`, `.odt` and `.rtf` need the Docker install, or a PDF.
-
-## AI usage log
-
-| Where | Tool | Used for | How it was checked |
-|---|---|---|---|
-| First version, 22 December | Claude | first code, tests and documents | the 20 labelled claims |
-| Development, from 23 December | Claude Code (Claude Opus 5.6) | code, tests, deployment, debugging, documents, screen recordings. These commits carry a `Co-Authored-By: Claude` line | tests on every push; labelled claims; checks on the live site |
-| Inside the product | Groq `gpt-oss-120b` | clause review and open officer questions | quotes, numbers and names must be found in the source; it cannot change an amount |
-| Inside the product | Azure Document Intelligence, Tesseract | reading scanned pages | totals are compared with the bill lines; doubtful pages go to an officer |
-
-The author set the requirements, chose the services, tested the screens and directed the corrections.
 
 ## Documentation
 
