@@ -70,6 +70,9 @@ def test_full_lifecycle_on_postgres_and_s3(stack):
     # what landed where: originals (content-addressed), JPEG pages, the analysis record. Nothing large is in the database.
     assert len(keys(c, "originals/")) == uniq and len(keys(c, "pages/")) >= uniq and keys(c, "analysis/") == ["analysis/CLM004.json.gz"]
     assert not (c.data / "uploads" / "CLM004").exists()                          # staging copy removed after ingest
+    until = time.time() + 5                                                      # the worker tidies up just after the claim turns ready
+    while list((c.data / "scratch").iterdir()) and time.time() < until:
+        time.sleep(0.05)
     assert not list((c.data / "scratch").iterdir())                              # per-claim scratch removed
 
     # a page JPEG that expired (or was never written) is re-rendered from the original on demand
