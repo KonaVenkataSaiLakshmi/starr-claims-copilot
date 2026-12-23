@@ -109,7 +109,7 @@ Everything secret comes from the environment: `.env` locally (git-ignored) or th
 | `DATABASE_URL` (or `POSTGRES_URL`) | PostgreSQL; empty means SQLite in `DATA_DIR` |
 | `BLOB_BACKEND` | `local`, `s3` (+ `S3_*`) or `db` (default on Vercel) |
 | `OCR_ENGINE`, `AZURE_DI_ENDPOINT`, `AZURE_DI_KEY` | `tesseract` or `azure` (required on Vercel) |
-| `LLM_PROVIDER`, `LLM_API_KEY`, `LLM_BASE_URL` | optional explanations and chat; use an in-region endpoint |
+| `LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY`, `LLM_BASE_URL` | optional explanations and chat: `none`, `groq`, `anthropic` or `openai` (any OpenAI-compatible URL); use an in-region endpoint for real claims |
 | `ENABLE_EVAL_API` | turns on the automated test hook |
 | `RUN_WORKER`, `WORKER_THREADS`, `DRIVE_ON_POLL` | where queued work runs |
 | `OFFICER_TOKEN` | bearer token for officer and decision endpoints |

@@ -1,0 +1,124 @@
+# CI/CD: every pull request and push is tested and built; a push to main is then deployed to Vercel.
+#   test   - full suite on plain Python (as on Vercel) with PostgreSQL 18; sample-claim tests skip because the claims pack is not in the repo
+#   build  - the Docker image builds, starts and answers /health
+#   deploy - main only: copy secrets from GitHub to Vercel (Production), deploy, check /health
+# GitHub secrets are the source of truth: each run overwrites the same-named Vercel variables.
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18
+        env: {POSTGRES_USER: ci, POSTGRES_PASSWORD: ci, POSTGRES_DB: ci}
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U ci" --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      TEST_PG_URL: postgresql://ci:ci@localhost:5432/ci?sslmode=disable
+    steps:
+      - uses: actions/checkout@v7
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v7
+        with: {python-version: "3.12", cache: pip, cache-dependency-path: "requirements*.txt"}
+      - run: pip install -q -r requirements-dev.txt
+      - run: python -m pytest -q -rs
+
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with: {persist-credentials: false}
+      - run: docker build --build-arg WITH_OFFICE=0 -t starr-claims:ci .
+      - name: Start the image and check /health
+        run: |
+          docker run -d --name app -p 8000:8000 starr-claims:ci
+          for _ in $(seq 30); do
+            if curl -fsS localhost:8000/health -o health.json 2>/dev/null; then jq -e '.status == "ok"' health.json; exit 0; fi
+            sleep 2
+          done
+          docker logs app; echo "::error::The image did not answer /health within a minute"; exit 1
+
+  deploy:
+    needs: [test, build]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    concurrency: {group: vercel-production, cancel-in-progress: false}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+    steps:
+      - uses: actions/checkout@v7
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v7
+        with: {node-version: "24"}
+      - run: npm install --global vercel@69
+
+      - name: Copy secrets to Vercel
+        env:
+          # required
+          SOAP_URL: ${{ secrets.SOAP_URL }}
+          SOAP_USER: ${{ secrets.SOAP_USER }}
+          SOAP_PASSWORD: ${{ secrets.SOAP_PASSWORD }}
+          AZURE_DI_ENDPOINT: ${{ secrets.AZURE_DI_ENDPOINT }}
+          AZURE_DI_KEY: ${{ secrets.AZURE_DI_KEY }}
+          # optional: skipped when not set in GitHub
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}   # not needed if a Vercel Marketplace database sets POSTGRES_URL
+          OFFICER_TOKEN: ${{ secrets.OFFICER_TOKEN }}
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          # optional, not secret: GitHub "Variables" tab
+          LLM_PROVIDER: ${{ vars.LLM_PROVIDER }}
+          LLM_MODEL: ${{ vars.LLM_MODEL }}
+          LLM_BASE_URL: ${{ vars.LLM_BASE_URL }}
+          ENABLE_EVAL_API: ${{ vars.ENABLE_EVAL_API }}
+          SOAP_PUSH_DECISIONS: ${{ vars.SOAP_PUSH_DECISIONS }}
+        run: |
+          missing=()
+          for name in VERCEL_TOKEN VERCEL_ORG_ID VERCEL_PROJECT_ID SOAP_URL SOAP_USER SOAP_PASSWORD AZURE_DI_ENDPOINT AZURE_DI_KEY; do
+            [ -n "${!name}" ] || missing+=("$name")
+          done
+          if [ ${#missing[@]} -gt 0 ]; then
+            echo "::error::Missing GitHub secrets: ${missing[*]}. Nothing was changed on Vercel."
+            exit 1
+          fi
+          for name in SOAP_URL SOAP_USER SOAP_PASSWORD AZURE_DI_ENDPOINT AZURE_DI_KEY DATABASE_URL OFFICER_TOKEN LLM_API_KEY \
+                      LLM_PROVIDER LLM_MODEL LLM_BASE_URL ENABLE_EVAL_API SOAP_PUSH_DECISIONS; do
+            if [ -z "${!name}" ]; then echo "skip $name (not set in GitHub)"; continue; fi
+            # stdin keeps the value out of the process list and the log
+            printf '%s' "${!name}" | vercel env add "$name" --environment production --sensitive --force --yes >/dev/null
+            echo "set  $name"
+          done
+
+      - name: Deploy
+        id: deploy
+        run: |
+          url=$(vercel deploy --prod --yes)
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "Deployed: $url" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check /health
+        env:
+          URL: ${{ steps.deploy.outputs.url }}
+        run: |
+          code=$(curl -s -o health.json -w '%{http_code}' --retry 5 --retry-all-errors --max-time 60 "$URL/health" || true)
+          case "$code" in
+            200) ;;
+            30?|401|403) echo "::warning::$URL is behind Vercel Deployment Protection, so /health was not checked. Open it on the production domain."; exit 0 ;;
+            *) echo "::error::/health returned HTTP $code"; exit 1 ;;
+          esac
+          jq '{status, core, secrets_set, database, blobs, ocr_engine, setup_warnings}' health.json
+          jq -e '.status == "ok" and .database == "postgresql" and .ocr_engine == "azure" and (.setup_warnings | length) == 0' health.json >/dev/null \
+            || { echo "::error::Deployed, but the setup is incomplete (see setup_warnings above)"; exit 1; }

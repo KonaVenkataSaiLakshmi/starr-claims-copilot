@@ -4,7 +4,7 @@ import re
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SKIP = {".git", "__pycache__", "node_modules", ".pytest_cache", "data", "ocr_cache"}
-KEYLIKE = re.compile(r"sk-ant-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----")
+KEYLIKE = re.compile(r"sk-ant-[A-Za-z0-9_-]{20,}|gsk_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----")
 # SHA-256 of strings that must never be committed (the sandbox password and host). Hashes, so this file leaks nothing itself.
 KNOWN_HASHES = {
     "2310c1f3d5e83083dbd3294592dfdfc2466b7184eff7764fab14959638bafb60",

@@ -21,13 +21,12 @@ from .claimdoc import ClaimAnalysis, analyze_files
 from .events import Relay, make_sink
 from .config import Settings
 from .db import Repo
-from .llm import LLM, NoLLM, Usage, cross_check_policy, explain_line, make_llm
+from .llm import LLM, NoLLM, Usage, cross_check_policy, make_llm
 from .policy import Policy, load_policies, plan_key
 from .rules import load_all_configs, Member, adjudicate, decide, load_config, parse_iso
 from .soap import CoreClient, CoreError
 
 COST_INR_PER_SEC = 0.003            # ~INR 11 per vCPU-hour of local OCR compute (override with COST_INR_PER_CPU_SEC)
-LLM_INR_PER_MTOK = (250.0, 1250.0)  # input, output; set via env in production from the provider's price list
 
 
 def jsonable(o: Any) -> Any:
@@ -77,7 +76,7 @@ def build_context(settings: Settings, core: CoreClient | None = None, llm: LLM |
                           max_attempts=settings.max_attempts)
     ocr_cache = BlobCache(blobs) if settings.use_blob_ocr_cache else DirCache(settings.data_dir / "ocr_cache")
     ctx = Context(settings, repo, policies, cfg, llm, core, all_cfgs=load_all_configs(settings.rules_dir), blobs=blobs, ocr_cache=ocr_cache)
-    for p in policies.values():
+    for p in policies.values() if llm.startup_check else ():
         ctx.policy_warnings += [f"{p.plan}: {w}" for w in cross_check_policy(llm, p)]
     return ctx
 

@@ -25,7 +25,7 @@ from rapidfuzz import fuzz
 
 from . import fraud as fraud_mod
 from .claimdoc import analyze_files
-from .llm import NoLLM, Usage, answer as llm_answer, explain_line
+from .llm import LABEL_TOKENS, IncompleteReply, NoLLM, Usage, answer as llm_answer, explain_lines
 from .policy import plan_key
 from .rules import Member, adjudicate, decide, parse_iso, pick_config
 
@@ -136,14 +136,10 @@ def build_claim_graph(ctx):
         t = time.perf_counter()
         pol = ctx.policies.get(s["adj"].plan or "")
         clause_texts = pol.clauses if pol else {}
-        usage, ledger = Usage(), []
-        for ln in s["adj"].lines:
-            d = ln.asdict()
-            ex = explain_line(ctx.llm, d, clause_texts)
+        ledger = [ln.asdict() for ln in s["adj"].lines]
+        explained, usage = explain_lines(ctx.llm, ledger, clause_texts)
+        for d, ex in zip(ledger, explained):
             d.update(explanation=ex["text"], quotes=ex["quotes"], llm_assisted=ex["assisted"])
-            usage.input_tokens += ex["usage"].input_tokens
-            usage.output_tokens += ex["usage"].output_tokens
-            ledger.append(d)
         return {"ledger": ledger, "llm_usage": usage,
                 "timings": {**s["timings"], "explain_s": round(time.perf_counter() - t, 3)}}
 
@@ -162,7 +158,7 @@ def build_claim_graph(ctx):
         return {}
 
     def persist(s: ClaimState) -> ClaimState:
-        from .pipeline import COST_INR_PER_SEC, LLM_INR_PER_MTOK
+        from .pipeline import COST_INR_PER_SEC
 
         ca, adj, flags = s["ca"], s["adj"], s["flags"]
         f = ca.fields
@@ -172,7 +168,7 @@ def build_claim_graph(ctx):
         timings["total_s"] = round(time.perf_counter() - s["t0"], 3)
         usage = s["llm_usage"]
         cost = {"ocr_compute_inr": round(timings["total_s"] * st.cost_inr_per_sec, 4),
-                "llm_inr": round(usage.cost_inr(*LLM_INR_PER_MTOK), 4), "llm_tokens": [usage.input_tokens, usage.output_tokens]}
+                "llm_inr": round(usage.cost_inr(*ctx.llm.inr_per_mtok), 4), "llm_tokens": [usage.input_tokens, usage.output_tokens]}
         cost["total_inr"] = round(cost["ocr_compute_inr"] + cost["llm_inr"], 4)
         timings["cost"] = cost
         result = {
@@ -262,16 +258,19 @@ def classify_intent(question: str, llm) -> tuple[str, str, Usage]:
     for name, rx in INTENT_RULES:
         if rx.search(question):
             return name, "rule", Usage()
+    usage = Usage()
     if not isinstance(llm, NoLLM):
         try:
             text, usage = llm.complete("Classify the claims-officer question into exactly one of: what_if, fraud_why, explain_line, policy, doc_qa. Reply with the label only.",
-                                       question, 8)
+                                       question, LABEL_TOKENS)
             label = text.strip().lower().split()[0].strip(".,\"'")
             if label in {"what_if", "fraud_why", "explain_line", "policy", "doc_qa"}:
                 return label, "llm", usage
+        except IncompleteReply as e:
+            usage = e.usage
         except Exception:
             pass
-    return "doc_qa", "default", Usage()
+    return "doc_qa", "default", usage
 
 
 def build_copilot_graph(ctx):
@@ -286,8 +285,7 @@ def build_copilot_graph(ctx):
 
     def router(s: CopilotState) -> CopilotState:
         intent, mode, usage = classify_intent(s["question"], ctx.llm)
-        from .pipeline import LLM_INR_PER_MTOK
-        return {"intent": intent, "route_mode": mode, "cost_inr": usage.cost_inr(*LLM_INR_PER_MTOK)}
+        return {"intent": intent, "route_mode": mode, "cost_inr": usage.cost_inr(*ctx.llm.inr_per_mtok)}
 
     def pick(s: CopilotState) -> str:
         return s["intent"]
@@ -381,9 +379,8 @@ def build_copilot_graph(ctx):
         d = load(s["claim_id"])
         pages = [{"page": p["idx"] + 1, "type": p["doc_type"], "text": p["text"]} for p in d["analysis"]["pages"]]
         out = llm_answer(ctx.llm, s["question"], {"pages": pages, "fields": d["result"]["fields"]})
-        from .pipeline import LLM_INR_PER_MTOK
         return {"answer": out["answer"], "citations": [{"page": c} for c in out["citations"]],
-                "cost_inr": s.get("cost_inr", 0) + out["usage"].cost_inr(*LLM_INR_PER_MTOK), "detail": {"mode": out["mode"], "grounded": out["grounded"]}}
+                "cost_inr": s.get("cost_inr", 0) + out["usage"].cost_inr(*ctx.llm.inr_per_mtok), "detail": {"mode": out["mode"], "grounded": out["grounded"]}}
 
     def respond(s: CopilotState) -> CopilotState:
         return {"answer": s["answer"]}

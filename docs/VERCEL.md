@@ -25,13 +25,32 @@ disk, no system binaries and no background threads, so four things differ from t
    | `DATABASE_URL` or `POSTGRES_URL` | from step 2 |
    | `ENABLE_EVAL_API` | `true` (turns on `POST /api/eval/claims`) |
    | `SOAP_URL`, `SOAP_USER`, `SOAP_PASSWORD` | from the brief |
-   | `LLM_PROVIDER=anthropic`, `LLM_API_KEY` | optional; without them the rules still decide everything |
+   | `LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY` | optional; without them the rules still decide everything. `groq` + `openai/gpt-oss-120b` (free tier, sample claims only: data goes to the US) or `anthropic` + `claude-sonnet-5-6` |
    | `OFFICER_TOKEN` | optional |
 
 5. **Deploy**, then open `/health`. `setup_warnings` names anything missing (for example "no OCR engine on serverless"). `"database"` must say `postgresql`, `"blobs"` must say `db`, `"ocr_engine"` must say `azure`.
 6. Send one claim through the hook with the production URL and poll its `status_url` until it says `ready`.
 
 A variable changed later takes effect after a redeploy.
+
+## Deploying from GitHub (secrets kept in GitHub)
+
+`.github/workflows/deploy.yml` replaces steps 3 to 5. On every push to `main` (or **Actions > CI/CD > Run workflow**) it runs
+the tests (with PostgreSQL 18) and builds and starts the Docker image, then copies the GitHub secrets to Vercel's Production variables, deploys, and checks `/health`. Vercel's own
+deploy-on-push is turned off in `vercel.json` so each push deploys once.
+
+Set these under **Settings > Secrets and variables > Actions**:
+
+| Kind | Names |
+|---|---|
+| Secrets, required | `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`, `SOAP_URL`, `SOAP_USER`, `SOAP_PASSWORD`, `AZURE_DI_ENDPOINT`, `AZURE_DI_KEY` |
+| Secrets, optional | `DATABASE_URL` (unless a Vercel Marketplace database already sets `POSTGRES_URL`), `LLM_API_KEY`, `OFFICER_TOKEN` (the workbench does not send this token yet, so setting it blocks the workbench) |
+| Variables, optional | `ENABLE_EVAL_API`, `SOAP_PUSH_DECISIONS`, `LLM_PROVIDER`, `LLM_MODEL`, `LLM_BASE_URL` |
+
+Pull requests run the tests and the build but never deploy. Tests that need the sample claims skip there, because the claims pack is
+not in the repo; run those locally with `CLAIMS_PACK` set.
+
+GitHub is the source of truth: a run overwrites the same variable in Vercel. Deleting a secret in GitHub does not delete it in Vercel.
 
 ## How a claim runs
 

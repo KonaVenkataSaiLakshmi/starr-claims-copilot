@@ -1,5 +1,19 @@
 # Changelog
 
+## CI/CD pipeline (23 Dec)
+- `.github/workflows/deploy.yml`: tests with PostgreSQL 18 and a Docker build with a `/health` check on every pull request and push; a push to `main` then copies the GitHub secrets to Vercel, deploys and checks `/health`. Vercel's own deploy-on-push is off.
+
+## Groq support (23 Dec)
+- `LLM_PROVIDER=groq` (default model `openai/gpt-oss-120b`), or `openai` with `LLM_BASE_URL` for any OpenAI-compatible service.
+- All line explanations of a claim are now one model call instead of one per line (up to 11), for every provider.
+- Fitted to Groq's free limits: long claims send the pages that best match the question and tell the model which were left out; after a rate-limit reply no more calls are made until the stated wait is over; the start-up policy cross-check is skipped.
+- A key that clearly belongs to another provider is not sent. `tests/test_no_secrets.py` also blocks Groq keys.
+
+## Claude replies no longer cut off (23 Dec)
+- Reply limits raised (300-500 tokens to 4,000; question classifier 8 to 1,024), because current Claude models count their thinking towards the limit. Calls use low effort.
+- A reply that is cut off, declined or empty is replaced by the app's built-in answer; the officer chat now also does this when the call itself fails. The tokens spent still count in the claim's cost.
+- Default model setting is now `claude-sonnet-5-6`. `LLM_MODEL` must be a model that supports the effort setting. Tests added (`tests/test_llm.py`, no API key needed).
+
 ## Secrets come only from Vercel in production (23 Dec)
 - On Vercel the app no longer reads a `.env` file, so a stray one cannot fill in variables missing from the project settings. Local runs still read it.
 - `/health` `setup_warnings` names any missing `SOAP_URL`, `SOAP_USER` or `SOAP_PASSWORD`. Tests added for both.
