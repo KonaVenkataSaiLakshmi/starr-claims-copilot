@@ -140,6 +140,8 @@ sequenceDiagram
 
 **Decision rule** (`rules.decide`, checked in this order): any fraud flag gives `query`; a missing required fact (and no reject reason) gives `query`; an exclusion or waiting-period reject reason gives `reject`; nothing payable gives `reject`; payable at least 95% of billed gives `approve`; anything else is `partial`. The 95% threshold lives in the rules file (`approve_if_payable_ratio_at_least`) and is inferred from the gold data. The officer-queue lane follows the decision: `approve` → `fast_track`, `partial` → `standard`, `query` → `investigate`, `reject` → `reject_review`. A fast-track claim with a Hindi page is moved to `standard` so a person always looks first.
 
+**Who confirms** (`rules.why_a_person`): the officer agent confirms `approve` and `reject` without a person when the core supplied the policy, no signal is open, nothing is missing or found by the model, and the clause review ran and agrees (for a rejection it must also confirm the rejecting clause). Anything else, and every `partial` and `query`, waits for a person. The `auto_decide` setting in the rules file turns this off. Before real claims, the claims head and compliance must agree to automatic rejection.
+
 ```mermaid
 flowchart TD
     S["Rules engine result"] --> F{"Fraud flag?"}

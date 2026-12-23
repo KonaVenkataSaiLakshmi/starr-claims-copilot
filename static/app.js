@@ -49,17 +49,18 @@ async function render() {
     await keepFresh(v, queueView, 3000);
   } catch (e) { v.replaceChildren(h("p", { class: "flag" }, e.message)); }
 }
-let qView = "work", qOffset = 0;
+let qView = "all", qOffset = 0, qFind = "", qTimer = null;
+const findBox = h("input", { type: "search", placeholder: "Claim, patient or policy", "aria-label": "Search claims", style: "width:210px", oninput: () => { clearTimeout(qTimer); qTimer = setTimeout(() => { qFind = findBox.value.trim(); qOffset = 0; render(); }, 350); } });
 const QUEUES = [
   ["work", "All open", "Everything not decided yet: in progress first, then by lane priority and age."],
-  ["attention", "Needs attention", "Failed, flagged, rejected or missing a fact: a person must check these before anything is paid."],
+  ["attention", "Needs attention", "Failed, flagged, missing a fact, or a rejection to confirm: a person must check these before anything is paid."],
   ["processing", "Processing", "Waiting to be read or being read now."],
   ["ready", "Ready to decide", "Calculated with no open question: approve or override."],
-  ["decided", "Decided", "Decided by an officer, latest first."],
+  ["decided", "Decided", "Decided, latest first: clean approvals and rejections by the officer agent, the rest by a person."],
   ["all", "All", "Every claim, newest first."]];
 const QPAGE = 50;
 async function queueView(v) {
-  const [counts, r] = await Promise.all([api("/api/queue/counts"), fetch(`/api/claims?view=${qView}&limit=${QPAGE}&offset=${qOffset}`, { headers: { "X-Officer": officer() } })]);
+  const [counts, r] = await Promise.all([api("/api/queue/counts"), fetch(`/api/claims?view=${qView}&limit=${QPAGE}&offset=${qOffset}&q=${encodeURIComponent(qFind)}`, { headers: { "X-Officer": officer() } })]);
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
   const rows = await r.json(); if (counts.processing) runWaiting();
   const total = Number(r.headers.get("X-Total-Count") || rows.length);
@@ -73,20 +74,22 @@ async function queueView(v) {
       h("td", {}, r.status === "ready" ? (r.push_state ? "core: " + r.push_state : "ready") : r.status === "failed" ? h("span", { class: "flag", title: r.error }, "failed") : h("span", {}, r.step || r.status, " ", r.progress && r.progress.total ? h("div", { class: "prog" }, h("i", { style: `width:${100 * r.progress.done / r.progress.total}%` })) : "")),
       h("td", { class: "num" }, r.processing_s != null ? r.processing_s + " s" : "-")))));
   const seg = ([name, label, about]) => h("button", { class: "seg" + (qView === name ? " primary" : "") + (name === "attention" && counts.attention ? " warn" : ""), title: about, "aria-pressed": String(qView === name), onclick: () => { qView = name; qOffset = 0; render(); } }, label, h("span", { class: "cnt" }, counts[name].toLocaleString("en-IN")));
+  const typing = document.activeElement === findBox;
   const from = total ? qOffset + 1 : 0, to = qOffset + rows.length;
-  v.replaceChildren(h("div", { class: "row", style: "margin-bottom:8px" }, QUEUES.map(seg), h("span", { class: "spacer" }),
+  v.replaceChildren(h("div", { class: "row", style: "margin-bottom:8px" }, QUEUES.map(seg), h("span", { class: "spacer" }), findBox,
       h("span", { class: "hint" }, `${from}-${to} of ${total.toLocaleString("en-IN")}`),
       h("button", { disabled: qOffset === 0, onclick: () => { qOffset = Math.max(0, qOffset - QPAGE); render(); } }, "‹ Prev"),
       h("button", { disabled: to >= total, onclick: () => { qOffset += QPAGE; render(); } }, "Next ›")),
-    h("p", { class: "hint" }, QUEUES.find(q => q[0] === qView)[2]), rows.length ? t : h("p", { class: "card muted" }, "No claims here right now."));
+    h("p", { class: "hint" }, QUEUES.find(q => q[0] === qView)[2]), rows.length ? t : h("p", { class: "card muted" }, qFind ? `No claim here matches "${qFind}".` : "No claims here right now."));
+  if (typing) findBox.focus();
 }
 async function metricsView(v) {
   const m = await api("/api/metrics"), a = await api("/api/audit/verify");
   const card = (t, big, sub) => h("div", { class: "card" }, h("h3", {}, t), h("div", { class: "big" }, big), h("div", { class: "hint" }, sub));
   v.replaceChildren(h("div", { class: "metric" },
     card("Machine turnaround (median)", m.machine_turnaround_s.p50 != null ? m.machine_turnaround_s.p50 + " s" : "-", "p95 " + (m.machine_turnaround_s.p95 ?? "-") + " s · baseline today is " + m.baseline_turnaround_days + " days"),
-    card("Officer time to decision (median)", m.officer_decision_s.p50 != null ? m.officer_decision_s.p50 + " s" : "-", m.officer_decided + " decided"),
-    card("Override rate", m.override_rate != null ? (m.override_rate * 100).toFixed(0) + "%" : "-", m.overrides + " overrides of the recommendation"),
+    card("Officer time to decision (median)", m.officer_decision_s.p50 != null ? m.officer_decision_s.p50 + " s" : "-", `${m.officer_decided} decided by a person · ${m.auto_decided} automatically`),
+    card("Override rate", m.override_rate != null ? (m.override_rate * 100).toFixed(0) + "%" : "-", m.overrides + " overrides, of the claims a person decided"),
     card("Queue depth", m.queue_depth, m.claims + " claims in total"),
     card("Audit trail", a.intact ? "intact" : "BROKEN at #" + a.first_broken_seq, "hash-chained: editing any past event breaks every later hash")),
     h("div", { class: "card" }, h("h3", {}, "Lanes and recommendations"), h("div", {}, Object.entries(m.by_lane).map(([k, n]) => h("span", { style: "margin-right:14px" }, badge(k), " " + n))), h("div", { style: "margin-top:8px" }, Object.entries(m.by_decision).map(([k, n]) => h("span", { style: "margin-right:14px" }, badge(k), " " + n)))));
@@ -166,6 +169,15 @@ function clauseReview(rv) {
     h("p", { class: "hint" }, `${rv.model}. Quotes are checked word for word against the policy; a green tick means it agrees with the rules engine. It cannot change an amount.` + (rv.dropped ? ` ${rv.dropped} statement(s) left out because they could not be checked.` : "")));
 }
 
+// Once a claim is decided: send it to the core, or read it back from there and compare.
+function coreActions(c, id) {
+  const sent = (c.outbox || []).filter(o => o.state === "confirmed").pop(), msg = h("span", { class: "hint" });
+  const act = (label, path, say) => h("button", { onclick: async e => { const b = e.target; b.disabled = true; msg.className = "hint"; msg.textContent = "Asking the core…"; try { if (!officer()) throw new Error("Enter your name at the top right first."); msg.textContent = say(await api(`/api/claims/${encodeURIComponent(id)}/${path}`, { method: "POST" })); } catch (x) { msg.textContent = x.message; msg.className = "flag"; } b.disabled = false; } }, label);
+  return h("span", {}, sent ? h("span", { class: "pill" }, "In core · " + sent.reference) : "", " ",
+    sent && sent.decision === c.final_decision && sent.amount === Math.round(c.final_payable) ? act("Check against core", "reconcile", r => r.matched ? "✓ The core has the same decision and amount" : "Does not match. " + r.differences.join("; "))
+      : act("Send to core", "push", r => r.state === "confirmed" ? "✓ Sent, reference " + r.reference : "Not confirmed: " + (r.error || r.state)), " ", msg);
+}
+
 async function claimView(v, id) {
   const c = await api("/api/claims/" + encodeURIComponent(id) + "?wait=false");
   if (unfinished(c)) runWaiting();
@@ -220,12 +232,12 @@ async function claimView(v, id) {
   const send = async (action) => { try { if (!officer()) { $("#officer").focus(); $("#officer").classList.add("need"); throw new Error("Enter your name in the box at the top right. Approvals and overrides are recorded against it."); } const r = await api(`/api/claims/${encodeURIComponent(id)}/decision`, { method: "POST", body: JSON.stringify({ action, decision: sel.value, payable_amount: Number(amt.value), reason: why.value }) }); msg.textContent = (r.overridden ? "Override recorded. " : "Decision confirmed. ") + (r.core ? "Core: " + r.core.state : ""); setTimeout(render, 700); } catch (e) { msg.textContent = e.message; msg.className = "flag"; } };
   const bar = h("div", { class: "bar" }, h("span", {}, "Recommended: ", decisionTag(res.decision), " ", h("span", { class: "pill" }, inr(res.payable_amount))), h("span", { class: "muted" }, res.reason),
     c.final_decision ? h("span", {}, "Final: ", badge(c.final_decision), " ", h("span", { class: "pill" }, inr(c.final_payable)), " by " + c.officer) : "",
-    h("span", { class: "spacer" }), h("button", { class: "primary", disabled: res.decision === "query", title: res.decision === "query" ? "A query must be resolved with an explicit override" : "", onclick: () => send("approve") }, res.decision === "query" ? "Needs your decision →" : `Confirm ${DECISION_WORD[res.decision].toLowerCase()} · ${inr(res.payable_amount)}`),
+    c.final_decision ? coreActions(c, id) : "", h("span", { class: "spacer" }), c.final_decision ? "" : h("button", { class: "primary", disabled: res.decision === "query", title: res.decision === "query" ? "A query must be resolved with an explicit override" : "", onclick: () => send("approve") }, res.decision === "query" ? "Needs your decision →" : `Confirm ${DECISION_WORD[res.decision].toLowerCase()} · ${inr(res.payable_amount)}`),
     sel, amt, why, h("button", { onclick: () => send("override") }, "Override"), msg);
   const shown = c.final_decision || res.decision; const cut = oc.billed - (c.final_payable ?? oc.payable);
   const banner = h("div", { class: "outcome d-" + shown }, mark(VERDICT_OF[shown], "", DECISION_WORD[shown]), h("div", {}, h("div", { class: "sub" }, c.final_decision ? "Decided by " + c.officer : "Recommended decision"), h("div", { class: "big" }, DECISION_WORD[shown])),
     h("div", {}, h("div", { class: "amt" }, oc.billed ? inr(c.final_payable ?? oc.payable) : "Amount not known", oc.billed ? h("span", { class: "muted" }, " of " + inr(oc.billed)) : ""), h("div", { class: "sub" }, cut > 0 ? inr(cut) + " not payable" : oc.billed ? "nothing deducted" : "")),
-    c.final_decision ? "" : oc.held ? h("div", {}, h("span", { class: "badge b-held" }, "OFFICER MUST CHECK"), h("div", { class: "sub" }, (oc.hold_reasons.length ? oc.hold_reasons : [res.reason]).join(" · "))) : h("div", {}, h("span", { class: "badge b-approve" }, "READY"), h("div", { class: "sub" }, "no open questions")),
+    c.final_decision ? "" : oc.held ? h("div", {}, h("span", { class: "badge b-held" }, "OFFICER MUST CHECK"), h("div", { class: "sub" }, (oc.hold_reasons.length ? oc.hold_reasons : [res.reason]).join(" · "))) : h("div", {}, h("span", { class: "badge b-approve" }, "READY"), h("div", { class: "sub" }, (res.person_needed || []).length ? "a person decides: " + res.person_needed.join("; ") : "no open questions")),
     h("div", { class: "sub" }, res.plan ? "plan " + res.plan : "plan ?"));
   const ask4 = (c.needs || []).length && !c.final_decision ? h("div", { class: "card needs" }, h("h3", {}, "I need your help with this claim"), h("ul", {}, c.needs.map(n => h("li", {}, n)))) : "";
   v.append(banner, ask4, h("p", {}, h("button", { onclick: () => { openId = null; render(); } }, "← Queue"), "  ", h("b", {}, id), h("span", { class: "muted" }, ` · ${res.fields.patient_name || ""} · ${res.plan || "plan ?"} · ${res.claim_type} · member data from ${res.member_source}`)),

@@ -14,7 +14,7 @@ from app.grounding import only_date
 from app.llm import NoLLM, Usage, locate_fields
 from app.pipeline import build_context, process_claim
 from app.policy import load_policies
-from app.rules import Member, adjudicate, decide, detect_claim_type, load_config, text_matches
+from app.rules import Adjudication, Member, adjudicate, decide, detect_claim_type, load_config, text_matches, why_a_person
 
 ROOT = Path(__file__).resolve().parents[1]
 CFG = load_config(ROOT / "rules")
@@ -55,11 +55,25 @@ def test_only_small_non_payables_can_still_be_approved(rate, extra, want):
     (lambda c: c.update(extra_copay_rules=[{"id": "x", "pct": 5, "when": {"claim_type": "daycare"}}]), "daycare"),
     (lambda c: c["claim_types"][0].update(match="cataract("), "cataract")])
 def test_a_mistake_in_the_rules_file_stops_the_start(tmp_path, change, word):
-    c = yaml.safe_load((ROOT / "rules/2026-12-23.v2.yaml").read_text())
+    c = yaml.safe_load((ROOT / "rules/2026-12-23.v3.yaml").read_text())
     change(c)
     (tmp_path / "x.yaml").write_text(yaml.safe_dump(c))
     with pytest.raises(ValueError, match=word):
         load_config(tmp_path)
+
+
+@pytest.mark.parametrize("change,word", [
+    ({}, None), ({"decision": "partial"}, "partial"), ({"decision": "query"}, "checked first"), ({"flags": ["x"]}, "signal"), ({"assisted": ["diagnosis"]}, "find a value"),
+    ({"latin": False}, "script"), ({"member_source": "id_card"}, "core"), ({"review": {"status": "unavailable", "notes": [], "clauses": []}}, "did not run"),
+    ({"review": {"status": "done", "notes": ["n"], "clauses": []}}, "disagree"), ({"cap": 5000}, "limit"), ({"off": True}, "switched off")])
+def test_the_officer_agent_only_decides_clean_claims(change, word):
+    change = dict(change)
+    cfg = {**CFG, "decision": {**CFG["decision"], "auto_decide_max_inr": change.pop("cap", None)}}
+    if change.pop("off", False):
+        cfg["decision"]["auto_decide"] = []
+    args = {"billed": D(9000), "review": {"status": "done", "notes": [], "clauses": []}, "assisted": [], "member_source": "soap", "latin": True, "flags": []}
+    why = why_a_person(change.pop("decision", "approve"), Adjudication("smart", "inpatient", D(9000), D(9000), [], [], []), cfg, **{**args, **change})
+    assert why == [] if word is None else len(why) == 1 and word in why[0]
 
 
 # ---------------------------------------------------------------- finding a value the parser missed
@@ -116,7 +130,7 @@ def run(tmp_path, monkeypatch):
             monkeypatch.setattr("app.pipeline.resolve_member", lambda *a: Member(plan="smart", sum_insured=D(500000), dob=date(1980, 1, 1), first_policy_start=start, source="soap"))
         rules = tmp_path / name / "rules"
         rules.mkdir(parents=True)
-        c = yaml.safe_load((ROOT / "rules/2026-12-23.v2.yaml").read_text())
+        c = yaml.safe_load((ROOT / "rules/2026-12-23.v3.yaml").read_text())
         c["model"].update(controls or {})
         (rules / "r.yaml").write_text(yaml.safe_dump(c))
 
@@ -134,7 +148,8 @@ def run(tmp_path, monkeypatch):
         files = [str(p) for p in sorted((ROOT / "samples/claims/CLM004").iterdir()) if p.suffix.lower() in (".pdf", ".jpg", ".jpeg", ".png")]
         ctx.repo.enqueue("C", "STH0000000", files, "new")
         process_claim(ctx, "C")
-        return json.loads(ctx.repo.get_claim("C")["result"])
+        row = ctx.repo.get_claim("C")
+        return json.loads(row["result"]) | {"final": row["final_decision"], "by": row["officer"], "audit": [a["action"] for a in ctx.repo.audit_for("C")]}
     return go
 
 
@@ -148,6 +163,7 @@ def test_the_model_reviews_an_approved_claim_and_can_only_slow_it_down(run):
     assert (base["decision"], a["decision"], a["payable_amount"]) == ("approve", "approve", base["payable_amount"])
     assert a["clause_review"]["status"] == "done" and a["clause_review"]["notes"] == [] and a["lane"] == "fast_track"
     assert len(agree.sent) == 1 and not re.search(re.escape(a["fields"]["patient_name"]), agree.sent[0], re.I) and "STH0000000" not in agree.sent[0]
+    assert a["final"] is None and "core" in a["person_needed"][0]                                    # demo ID-card data: a person decides
     d = run("differ", Stand([clause("5.2", True, "outside India are excluded")]))
     assert (d["decision"], d["payable_amount"], d["lane"]) == ("approve", base["payable_amount"], "standard") and "5.2" in d["clause_review"]["notes"][0]
     assert run("differ-off", Stand([clause("5.2", True, "outside India are excluded")]), controls={"disagreement_leaves_fast_track": False})["lane"] == "fast_track"
@@ -161,8 +177,12 @@ def test_cover_time_from_the_policy_core_reaches_the_model(run):
     adm = date.fromisoformat(r["fields"]["admission_date"])
     assert r["decision"] == "approve" and r["clause_review"]["status"] == "done"
     assert f"days of cover before admission: {(adm - date(2020, 1, 15)).days}\n" in ok.sent[0] and "first policy start date: 2020-01-15" in ok.sent[0]
+    assert (r["final"], r["by"], r["person_needed"]) == ("approve", "Officer agent", []) and r["audit"][-1] == "officer.auto_decided"
+    unsure = run("unsure", Stand([clause("5.1", True, "documentation charges")]), start=date.fromordinal(adm.toordinal() - 5))
+    assert (unsure["decision"], unsure["final"]) == ("reject", None) and "did not confirm" in unsure["person_needed"][0]
     late = run("new-policy", Stand([clause("3.1", True, "within 30 days of the first policy start")]), start=date.fromordinal(adm.toordinal() - 5))
     assert (late["decision"], late["payable_amount"], late["clause_review"]["notes"]) == ("reject", 0, [])
+    assert late["final"] == "reject"
 
 
 def test_a_field_the_model_found_is_used_and_marked_or_switched_off(run):

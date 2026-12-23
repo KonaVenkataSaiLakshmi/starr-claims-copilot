@@ -20,6 +20,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
 
+from .rules import AUTO_OFFICER
 from .storage import BlobStore, LocalStore, get_json_gz, put_json_gz
 
 LANE_RANK = {"investigate": 0, "reject_review": 1, "standard": 2, "fast_track": 3}
@@ -269,6 +270,11 @@ class Repo:
                  float(f.get("total_billed") or 0), float((timings.get("cost") or {}).get("total_inr", 0)), lane,
                  LANE_RANK.get(lane, 9), f.get("patient_name"), time.time(), json.dumps(timings), claim_id))
 
+    def auto_decide(self, claim_id: str, decision: str, payable: int, who: str) -> bool:
+        """Record an automatic decision, unless a person has already decided or the claim is on legal hold."""
+        return bool(self._q("UPDATE claims SET final_decision=?, final_payable=?, officer=?, decided_at=? WHERE claim_id=? AND status='ready' "
+                            "AND final_decision IS NULL AND COALESCE(legal_hold,0)=0 RETURNING claim_id", (decision, payable, who, time.time(), claim_id)))
+
     # ------------------------------------------------------------------ prescription knowledge base
     def _kb_write(self, t, claim_id: str, analysis: dict) -> int:
         """Read every prescription page once, at ingestion, and keep the structured result in the database."""
@@ -456,6 +462,14 @@ class Repo:
         sql = sel + (" WHERE " + " AND ".join(where) if where else "")
         return self._q(sql + " ORDER BY received_at DESC LIMIT ? OFFSET ?", (*args, limit, offset))
 
+    def search_claims(self, text: str, view: str | None, limit: int, offset: int) -> tuple[list[dict], int]:
+        """Claims in a view whose ID, patient or policy number contains `text`, newest first, and how many there are."""
+        like = "%" + "".join("!" + ch if ch in "%_!" else ch for ch in text.lower()) + "%"
+        where = " AND ".join(["(LOWER(claim_id) LIKE ? ESCAPE '!' OR LOWER(COALESCE(patient,'')) LIKE ? ESCAPE '!' OR LOWER(policy_number) LIKE ? ESCAPE '!')"]
+                             + ([self.VIEWS[view] or "final_decision IS NULL"] if view else []))
+        rows = self._q(f"SELECT {self._LIGHT} FROM claims WHERE {where} ORDER BY received_at DESC LIMIT ? OFFSET ?", (like, like, like, limit, offset))
+        return rows, int(self._q(f"SELECT COUNT(*) AS n FROM claims WHERE {where}", (like, like, like))[0]["n"])
+
     def count_view(self, view: str | None, status: str | None = None) -> int:
         """Exact for small sets, planner estimate-free: counts use the same partial indexes as the lists."""
         if view == "work":
@@ -620,10 +634,10 @@ class Repo:
         dec = {r["final_decision"]: int(r["n"]) for r in q(
             "SELECT final_decision, COUNT(*) AS n FROM claims WHERE decided_at>=? GROUP BY final_decision", (h24,))}
         agree = one("""SELECT COUNT(*) AS n, COALESCE(SUM(CASE WHEN final_decision<>decision OR ABS(COALESCE(final_payable,0)-COALESCE(payable,0))>0.5
-                       THEN 1 ELSE 0 END),0) AS ov FROM claims WHERE decided_at>=?""", (h24,))
+                       THEN 1 ELSE 0 END),0) AS ov FROM claims WHERE decided_at>=? AND officer<>?""", (h24, AUTO_OFFICER))
         mach = sorted(r["t"] for r in q("SELECT finished_at-received_at AS t FROM claims WHERE status='ready' AND finished_at IS NOT NULL "
                                         "ORDER BY received_at DESC LIMIT 300"))
-        offt = sorted(r["t"] for r in q("SELECT decided_at-received_at AS t FROM claims WHERE decided_at>=? ORDER BY decided_at DESC LIMIT 300", (h24,)))
+        offt = sorted(r["t"] for r in q("SELECT decided_at-received_at AS t FROM claims WHERE decided_at>=? AND officer<>? ORDER BY decided_at DESC LIMIT 300", (h24, AUTO_OFFICER)))
         pct = lambda xs, p: xs[min(len(xs) - 1, int(p * (len(xs) - 1) + .5))] if xs else None
         chat = one("SELECT COUNT(*) AS n FROM intake_sessions WHERE updated>=?", (h24,))["n"]
         chat_sub = one("SELECT COUNT(*) AS n FROM claims WHERE source='chat' AND received_at>=?", (h24,))["n"]
@@ -793,9 +807,9 @@ class Repo:
         return ("SELECT day, COALESCE(decision,'') AS decision, COALESCE(lane,'') AS lane, COUNT(*) AS n, COALESCE(SUM(billed),0) AS billed, "
                 "COALESCE(SUM(payable),0) AS payable, COALESCE(SUM(cost_inr),0) AS cost, "
                 + ", ".join(f"COALESCE({x},0) AS b{i}" for i, x in enumerate(b)) +
-                ", SUM(CASE WHEN final_decision IS NOT NULL THEN 1 ELSE 0 END) AS decided, "
+                ", SUM(CASE WHEN final_decision IS NOT NULL AND officer<>'" + AUTO_OFFICER + "' THEN 1 ELSE 0 END) AS decided, "
                 "SUM(CASE WHEN final_decision IS NOT NULL AND (final_decision<>decision OR final_payable<>payable) THEN 1 ELSE 0 END) AS overrides "
-                "FROM (SELECT day, decision, lane, billed, payable, cost_inr, final_decision, final_payable, "
+                "FROM (SELECT day, decision, lane, billed, payable, cost_inr, final_decision, final_payable, officer, "
                 "COALESCE(finished_at-received_at, 0) AS t FROM claims WHERE status='ready' AND day{DAYCOND}) x GROUP BY day, decision, lane")
 
     def rebuild_stats_day(self, day: str) -> int:
@@ -856,8 +870,9 @@ class Repo:
         rows = self._window_stats(since)
         times = [r["t"] for r in self._q("SELECT finished_at-received_at AS t FROM claims WHERE status='ready' AND received_at>=? "
                                          "ORDER BY received_at DESC LIMIT 20000", (since,))]       # recent sample for percentiles
-        dec = [r["t"] for r in self._q("SELECT decided_at-finished_at AS t FROM claims WHERE final_decision IS NOT NULL AND received_at>=? "
-                                       "ORDER BY received_at DESC LIMIT 20000", (since,))]
+        dec = [r["t"] for r in self._q("SELECT decided_at-finished_at AS t FROM claims WHERE final_decision IS NOT NULL AND officer<>? AND received_at>=? "
+                                       "ORDER BY received_at DESC LIMIT 20000", (AUTO_OFFICER, since))]
+        auto = int(self._q("SELECT COUNT(*) AS n FROM claims WHERE officer=? AND received_at>=?", (AUTO_OFFICER, since))[0]["n"])
         grp = lambda col: {k: int(sum(r["n"] for r in rows if r[col] == k)) for k in {r[col] for r in rows} if k}
         by_status = {"ready": int(sum(r["n"] for r in rows))}
         for st in ("queued", "processing", "failed"):
@@ -865,5 +880,5 @@ class Repo:
             if c:
                 by_status[st] = c
         return {"claims": sum(by_status.values()), "by_status": by_status, "by_decision": grp("decision"), "by_lane": grp("lane"),
-                "queue_depth": self.queue_depth(), "times": times, "decision_times": dec,
+                "queue_depth": self.queue_depth(), "auto_decided": auto, "times": times, "decision_times": dec,
                 "decided": int(sum(r["decided"] or 0 for r in rows)), "overrides": int(sum(r["overrides"] or 0 for r in rows))}

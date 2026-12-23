@@ -11,7 +11,7 @@
 |---|---|---|
 | 1 | **Shadow**: system runs on live claims, officers work as usual and compare | field F1 ≥ 0.98; zero crashes on real scans |
 | 2 | **Assist**: officers start from the system's recommendation, all decisions human | override rate < 20%; median officer time per claim down ≥ 50% |
-| 3 | **Fast-track lane**: `fast_track` claims need a one-click confirmation | payable error vs officer final = 0 on ≥ 95% |
+| 3 | **Fast-track lane**: `fast_track` claims need a one-click confirmation (`auto_decide: []` during the pilot; automatic decisions only after the claims head and compliance agree) | payable error vs officer final = 0 on ≥ 95% |
 | 4 | Review with compliance; go/no-go | no unexplained money difference; audit chain verified |
 
 ## Success metrics

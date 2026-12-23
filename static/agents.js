@@ -12,12 +12,12 @@ const ROBOT_COLOR = { intake: "#5b6b82", reader: "#3b7cff", member: "#0f8b8d", f
 // What each robot carries, so they can be told apart without colour.
 const ROBOT_TOOL = {
   intake: "M23 41h18v11H23z M23 41l9 7 9-7", reader: "M30 44a5 5 0 1 0 .1 0 M34 49l6 5", member: "M23 41h18v11H23z M27 45h4 M27 48h10", fraud: "M32 40l8 3v5c0 4-4 6-8 7-4-1-8-3-8-7v-5z",
-  rules: "M25 40h14v14H25z M28 44h8 M28 48h2 M34 48h2 M28 51h2 M34 51h2", explainer: "M23 41h18v9H31l-4 4v-4h-4z", decision: "M32 40v13 M25 43h14 M25 43l-3 6h6z M39 43l-3 6h6z",
+  rules: "M25 40h14v14H25z M28 44h8 M28 48h2 M34 48h2 M28 51h2 M34 51h2", explainer: "M23 41h18v9H31l-4 4v-4h-4z", decision: "M32 40v13 M25 43h14 M25 43l-3 6h6z M39 43l-3 6h6z", officer: "M25 47l5 5 9-10",
 };
-function robot(id, size) {
+function robot(id, size, person) {
   const c = ROBOT_COLOR[id], s = svg("svg", { viewBox: "0 0 64 64", width: size, height: size, "aria-hidden": "true", class: "bot" });
   const add = (tag, a) => s.append(svg(tag, a));
-  if (id === "officer") {                                     // the only person in the chain does not look like a robot
+  if (id === "officer" && person !== false) {                 // a person decides: not drawn as a robot
     add("path", { d: "M12 58c0-13 9-19 20-19s20 6 20 19z", fill: c }); add("circle", { cx: 32, cy: 23, r: 13, fill: "#f0c9a4" });
     add("path", { d: "M18 21c0-11 7-15 14-15s14 4 14 15c-5-5-9-6-14-6s-9 1-14 6z", fill: "#3a2c22" });
     add("circle", { cx: 27, cy: 24, r: 1.7, fill: "#1b2430", class: "eye" }); add("circle", { cx: 37, cy: 24, r: 1.7, fill: "#1b2430", class: "eye" });
@@ -48,7 +48,7 @@ function agentsCard() {
   }
   const nameOf = id => (data.agents.find(a => a.id === id) || {}).name || id;
   function bubble(m, fresh) {
-    return h("div", { class: "say s-" + m.state + (fresh && !calm ? " fresh" : "") }, robot(m.from, 34), h("div", { class: "balloon", style: `border-left-color:${ROBOT_COLOR[m.from]}` },
+    return h("div", { class: "say s-" + m.state + (fresh && !calm ? " fresh" : "") }, robot(m.from, 34, !data.auto), h("div", { class: "balloon", style: `border-left-color:${ROBOT_COLOR[m.from]}` },
       h("div", { class: "who2" }, h("b", {}, nameOf(m.from)), " to " + nameOf(m.to), VERDICTS[m.state] ? mark(m.state, "small") : ""), m.text, m.receipts.length ? h("div", { class: "receipts" }, m.receipts.map(receipt)) : ""));
   }
   function draw(fresh) {
@@ -58,7 +58,7 @@ function agentsCard() {
       const mine = msgs.filter(m => m.from === a.id).pop(), now = a.id === working;
       const state = now ? (a.id === "officer" ? "waiting for you" : done ? (a.id === "intake" ? "waiting…" : "working…") : "receiving") : spoke.has(a.id) ? (a.seconds != null ? a.seconds + " s" : "done") : "idle";
       return h("button", { class: "agent" + (now ? " now" : "") + (spoke.has(a.id) ? " spoke" : "") + (only === a.id ? " only" : ""), title: a.job, "aria-pressed": String(only === a.id), onclick: () => { only = only === a.id ? null : a.id; draw(false); } },
-        h("span", { class: "face" }, robot(a.id, 58), mine && VERDICTS[mine.state] ? mark(mine.state, "tiny") : ""), h("b", {}, a.name), h("span", { class: "hint" }, state));
+        h("span", { class: "face" }, robot(a.id, 58, !data.auto), mine && VERDICTS[mine.state] ? mark(mine.state, "tiny") : ""), h("b", {}, a.name), h("span", { class: "hint" }, state));
     }));
     const chosenAgent = only && data.agents.find(a => a.id === only), list = only ? msgs.filter(m => m.from === only || m.to === only) : msgs;
     about.textContent = chosenAgent ? `${chosenAgent.name}: ${chosenAgent.job}. Showing only its messages; click it again for all.` : "Each robot is one step of the pipeline. Messages come from the claim's stored record. Click a robot to see only its messages.";
@@ -67,7 +67,7 @@ function agentsCard() {
     if (done && data.active && data.status !== "ready") log.append(h("div", { class: "say" }, robot(data.active, 34), h("div", { class: "balloon typing" }, (data.active === "intake" ? "Waiting in the queue for the Reader" : `${nameOf(data.active)} is working`) + (data.active === "reader" && p && p.total > 1 ? ` (${p.done} of ${p.total})` : ""), h("i"), h("i"), h("i"))));
     if (fresh) log.scrollTop = log.scrollHeight;
     const v = done && data.verdict;
-    result.replaceChildren(...(v ? [mark(v.icon, "huge", v.label), h("div", { class: "big" }, v.label), h("div", {}, v.text), h("div", { class: "hint" }, v.by === "copilot" ? "Recommended. An officer decides." : v.by === "system" ? "" : "Decided by " + v.by),
+    result.replaceChildren(...(v ? [mark(v.icon, "huge", v.label), h("div", { class: "big" }, v.label), h("div", {}, v.text), h("div", { class: "hint" }, v.by === "copilot" ? "Recommended. A person decides." : v.by === "system" ? "" : (data.auto ? "Decided automatically by the " : "Decided by ") + v.by),
       data.needs.length && v.by !== "copilot" && v.by !== "system" ? "" : data.needs.length ? h("div", { class: "needs" }, h("b", {}, "I need to know"), h("ul", {}, data.needs.map(n => h("li", {}, n)))) : "", h("button", { class: "primary", onclick: openClaim }, "Open claim")]
       : [h("div", { class: "hint" }, data.status === "ready" || data.status === "failed" ? "Following the messages…" : "No verdict yet. The agents are still working.")]));
   }

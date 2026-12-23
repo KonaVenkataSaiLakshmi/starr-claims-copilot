@@ -30,6 +30,7 @@ from .outcome import label as outcome_label
 from . import agents, needs
 from .db import Repo
 from .intake import IntakeEngine
+from .rules import AUTO_OFFICER
 from .report import build_report, render_html
 from .storage import BlobNotFound
 from .pipeline import Context, Worker, build_context
@@ -173,6 +174,8 @@ def create_app(settings: Settings | None = None, ctx: Context | None = None, sta
             raise HTTPException(401, "officer token required")
         if not x_officer or len(x_officer.strip()) < 2:
             raise HTTPException(400, "X-Officer header (officer name) is required for decisions")
+        if x_officer.strip().lower() == AUTO_OFFICER.lower():
+            raise HTTPException(400, "that name belongs to the automatic officer; use your own")
         return x_officer.strip()[:80]
 
     def reader(x_officer: str | None = Header(default=None), authorization: str | None = Header(default=None)) -> str:
@@ -333,8 +336,8 @@ def create_app(settings: Settings | None = None, ctx: Context | None = None, sta
 
     @app.get("/api/claims")
     def list_claims(response: Response, view: str = "work", status: str | None = None, lane: str | None = None,
-                    limit: int = 100, offset: int = 0):
-        """view=work (default): the open queue, in-flight and failed first, then undecided by lane priority and age.
+                    limit: int = 100, offset: int = 0, q: str = ""):
+        """q: part of a claim ID, patient name or policy number.  view=work (default): the open queue, in-flight and failed first, then undecided by lane priority and age.
         view=attention: failed, or a person must check something.  view=processing: queued or being read.
         view=ready: calculated with no open question.  view=decided: recent decisions.  view=all: newest first (optionally status / lane).  Total in X-Total-Count."""
         limit, offset = max(1, min(limit, 500)), max(0, offset)
@@ -342,6 +345,10 @@ def create_app(settings: Settings | None = None, ctx: Context | None = None, sta
             raise HTTPException(400, "view must be one of: " + ", ".join((*Repo.VIEWS, "all")))
         repo = C().repo
         v = None if view == "all" else view
+        if q.strip():
+            rows, total = repo.search_claims(q.strip()[:80], v, limit, offset)
+            response.headers["X-Total-Count"] = str(total)
+            return [summary(r, repo.flags_for([r["claim_id"] for r in rows])) for r in rows]
         rows = repo.list_claims(status, limit, offset, lane, view=v)
         flags = repo.flags_for([r["claim_id"] for r in rows])
         response.headers["X-Total-Count"] = str(repo.count_view(v, status))
@@ -503,6 +510,24 @@ def create_app(settings: Settings | None = None, ctx: Context | None = None, sta
         revision = len([a for a in c.repo.audit_for(claim_id) if a["action"].startswith("officer.")]) - 1
         return _push(c, claim_id, r["final_decision"], int(r["final_payable"]), "Officer decision", max(revision, 0))
 
+    @app.post("/api/claims/{claim_id}/reconcile")
+    def reconcile_claim(claim_id: str, who: str = Depends(officer)):
+        """Read the claim back from the core and compare it with the decision recorded here."""
+        c = C()
+        r = c.repo.get_claim(claim_id)
+        if c.core is None:
+            raise HTTPException(409, "SOAP core is not configured")
+        if not r or not r["final_decision"]:
+            raise HTTPException(409, "no decision to check yet")
+        try:
+            core = c.core.get_claim_status(claim_id)
+        except CoreError as e:
+            raise HTTPException(502, f"the core did not answer: {e}")
+        mine = {"decision": r["final_decision"], "payable": int(r["final_payable"] or 0)}
+        diff = [f"{k}: here {v}, core {core[k] or 'nothing'}" for k, v in mine.items() if core[k] != v]
+        c.repo.audit(claim_id, who, "core.checked", {"matched": not diff, "core": core, "differences": diff})
+        return {"matched": not diff, "differences": diff, "core": core}
+
     @app.post("/api/core/reconcile")
     def core_reconcile(who: str = Depends(officer)):
         c = C()
@@ -541,7 +566,7 @@ def create_app(settings: Settings | None = None, ctx: Context | None = None, sta
                 "by_lane": m["by_lane"], "queue_depth": m["queue_depth"],
                 "machine_turnaround_s": {"mean": round(statistics.mean(proc), 2) if proc else None, "p50": p(proc, 50), "p95": p(proc, 95)},
                 "officer_decision_s": {"mean": round(statistics.mean(t_dec), 2) if t_dec else None, "p50": p(t_dec, 50), "p95": p(t_dec, 95)},
-                "officer_decided": m["decided"], "overrides": m["overrides"],
+                "officer_decided": m["decided"], "auto_decided": m["auto_decided"], "overrides": m["overrides"],
                 "override_rate": round(m["overrides"] / m["decided"], 3) if m["decided"] else None,
                 "baseline_turnaround_days": 4}
 
@@ -614,7 +639,7 @@ def create_app(settings: Settings | None = None, ctx: Context | None = None, sta
             raise HTTPException(404, "unknown claim")
         if r["status"] not in ("failed", "ready"):
             raise HTTPException(409, "claim is still being processed")
-        if r["final_decision"]:
+        if r["final_decision"] and r["officer"] != AUTO_OFFICER:
             raise HTTPException(409, "an officer has already decided this claim")
         c.repo.enqueue(claim_id, r["policy_number"], json.loads(r["files"]), "retry")
         c.repo.audit(claim_id, who, "officer.retried", {"previous_status": r["status"]})

@@ -113,7 +113,7 @@ _MATCH = {"keywords", "match", "weak", "unless"}
 _ALLOWED = {
     "rules file": {"version", "effective_from", "summary", "proportional_categories", "non_payable_categories", "decision", "claim_types", "accident_keywords",
                    "excluded_keywords", "accident", "excluded", "extra_copay_rules", "model"},
-    "decision": {"approve_if_payable_ratio_at_least", "approve_cuts_allowed"},
+    "decision": {"approve_if_payable_ratio_at_least", "approve_cuts_allowed", "auto_decide", "auto_decide_max_inr"},
     "claim type": {"id", "sublimit_clause", "eyes_default", "specific_waiting"} | _MATCH,
     "co-pay rule": {"id", "clause", "pct", "when", "text"},
     "co-pay condition": {"plan", "claim_type", "min_age", "max_age"},
@@ -136,6 +136,8 @@ def _load(path: Path) -> dict:
 
     check("rules file", cfg)
     check("decision", cfg["decision"])
+    if bad := set(cfg["decision"].get("auto_decide") or []) - {"approve", "reject"}:
+        raise ValueError(f"{path.name}: auto_decide can only hold approve and reject, not {', '.join(sorted(bad))}")
     for ct in cfg["claim_types"]:
         check("claim type", ct)
     ids = [ct["id"] for ct in cfg["claim_types"]]
@@ -401,3 +403,35 @@ def decide(adj: Adjudication, fraud_flags: list[str], cfg: dict, billed_total: D
     return "partial", "; ".join(
         t.split(": ", 1)[1] if ": " in t else t for t in adj.trace if t[:3] in {"4.2", "4.3", "6.1"} or t.startswith("5.1")
     ) or "Payable as per policy"
+
+
+AUTO_OFFICER = "Officer agent"
+
+
+def why_a_person(decision: str, adj: Adjudication, cfg: dict, *, billed: Decimal, review: dict, assisted: list, member_source: str,
+                 latin: bool, flags: list) -> list[str]:
+    """Reasons a person must decide this claim. Empty = the officer agent may confirm the recommendation itself.
+    Two readers must agree: the rules engine and the model's clause review. The model alone can never cause a decision."""
+    allowed, cap = cfg["decision"].get("auto_decide") or [], cfg["decision"].get("auto_decide_max_inr")
+    why = []
+    if decision not in allowed:
+        why.append({"partial": "a partial payment is confirmed by a person", "query": "something must be checked first"}.get(decision, "automatic decisions are switched off"))
+    if flags:
+        why.append("a fraud or quality signal is open")
+    if adj.missing_facts:
+        why.append("a needed fact is missing")
+    if member_source != "soap":
+        why.append("the policy was not confirmed by the core system")
+    if assisted:
+        why.append("the AI model had to find a value on the page")
+    if not latin:
+        why.append("a page is not in English script")
+    if review["status"] != "done":
+        why.append("the clause review did not run")
+    elif review["notes"]:
+        why.append("the clause review and the rules engine disagree")
+    elif decision == "reject" and not any(c["clause"] == adj.reject_clause and c["applies"] for c in review["clauses"]):
+        why.append("the clause review did not confirm the reason for rejection")
+    if cap is not None and billed > Decimal(str(cap)):
+        why.append(f"the bill is above the automatic limit of INR {cap}")
+    return why

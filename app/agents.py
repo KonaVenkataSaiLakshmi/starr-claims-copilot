@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 
 from . import needs
+from .rules import AUTO_OFFICER
 
 AGENTS = [
     {"id": "intake", "name": "Intake", "job": "Receives the files and puts the claim in the queue", "steps": ["queued", "retry"], "time": []},
@@ -17,7 +18,7 @@ AGENTS = [
     {"id": "rules", "name": "Rules", "job": "Calculates every rupee from the policy. No AI model is involved", "steps": ["adjudicate"], "time": ["adjudicate_s"]},
     {"id": "explainer", "name": "Explainer", "job": "The AI model. Reads the policy clauses against the claim and words the reasons. It cannot change an amount, and its quotes and numbers are checked", "steps": ["explain"], "time": ["explain_s"]},
     {"id": "decision", "name": "Decision", "job": "Applies the decision rules and picks the officer lane", "steps": ["triage", "persist", "ready"], "time": []},
-    {"id": "officer", "name": "Officer", "job": "A person. Approves or overrides, always on record", "steps": [], "time": []},
+    {"id": "officer", "name": "Officer", "job": "Confirms clean approvals and rejections itself. Everything else waits for a person, who can also override it. Always on record", "steps": [], "time": []},
 ]
 VERDICT = {"approve": ("ok", "Approve"), "reject": ("no", "Reject"), "partial": ("ask", "Partial"), "query": ("ask", "Investigate")}
 
@@ -130,8 +131,13 @@ def build(repo, claim_id: str) -> dict | None:
     if r["final_decision"]:
         icon, label = VERDICT.get(r["final_decision"], ("ask", r["final_decision"]))
         over = (r["final_decision"], int(r["final_payable"] or 0)) != (res["decision"], int(payable))
-        say("officer", "intake", f"{r['officer']} {'changed this to' if over else 'confirmed'} {label.lower()}, {inr(r['final_payable'])}.", [fact("Audit trail")], icon)
+        auto = r["officer"] == AUTO_OFFICER
+        out["auto"] = auto
+        say("officer", "intake", (f"Decided automatically: {label.lower()}, {inr(r['final_payable'])}. The rules engine and the clause review agree, the core confirmed the policy, and no signal is open."
+                                  if auto else f"{r['officer']} {'changed this to' if over else 'confirmed'} {label.lower()}, {inr(r['final_payable'])}."), [fact("Audit trail")], icon)
         out["verdict"] = {"icon": icon, "label": label, "text": inr(r["final_payable"]), "by": r["officer"]}
     else:
         out["active"] = "officer"
+        if res.get("person_needed"):
+            say("officer", "officer", "I need a person for this one: " + "; ".join(res["person_needed"]) + ".", state="ask")
     return out

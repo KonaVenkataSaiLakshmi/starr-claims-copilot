@@ -26,6 +26,7 @@ from pydantic import ValidationError
 from .ocr import ocr_image, render_pages
 from .schemas import (POLICY_RE, Checklist, Chip, Declared, DeclaredItem, IntakeReply, IntakeState, Message, Stage,
                       Status, StoredDoc)
+from .rules import AUTO_OFFICER
 from .storage import ingest_original
 
 MAX_DOCS = 40
@@ -610,8 +611,8 @@ class IntakeEngine:
         row = self.repo.get_claim(st.claim_id)
         out: list[str] = []
         if row and row["status"] != st.last_reported and row["status"] in ("ready", "failed"):
-            out = self._report(st, row)
-            st.last_reported = row["status"]
+            out = self._decided(row) if row["final_decision"] else self._report(st, row)
+            st.last_reported = "decided" if row["final_decision"] else row["status"]
             self._say(st, out, None)
             self._save(st)
         elif row and row["final_decision"] and st.last_reported != "decided":
@@ -642,9 +643,12 @@ class IntakeEngine:
         dec = row["final_decision"]
         amt = row["final_payable"]
         word = {"approve": "approved", "partial": "approved in part", "reject": "not payable", "query": "returned with questions"}.get(dec, dec)
-        txt = f"A claims officer has reviewed your claim: {word}."
+        auto = row["officer"] == AUTO_OFFICER
+        txt = f"Your claim was decided automatically: {word}." if auto else f"A claims officer has reviewed your claim: {word}."
         if dec in ("approve", "partial") and amt is not None:
             txt += f" Approved amount: ₹{int(amt):,}."
+        if auto and dec == "reject":
+            txt += " If you think this is wrong, ask Starr for a claims officer to review it."
         return [txt + " You'll receive the written decision with the reasons from Starr."]
 
     def _report(self, st: IntakeState, row) -> list[str]:

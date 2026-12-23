@@ -230,3 +230,47 @@ def test_claimant_chats_are_deleted_unless_they_became_a_claim(client):
     repo = age(31, filed["session_id"])
     assert client.get(f"/api/intake/{filed['session_id']}/history").status_code == 404 and repo.chats_purge(30) == 0 and repo.intake_for_claim(filed["claim_id"])
     assert client.get("/health").json()["chat_history_days"] == 30
+
+
+def test_automatic_decisions_are_decided_counted_apart_and_can_be_overridden(client):
+    for cid in ("AUTO", "MAN"):
+        add(client, cid)
+    repo = store("AUTO", "approve", 100, 100, "fast_track")
+    store("MAN", "approve", 100, 100, "fast_track")
+    repo.update("AUTO", finished_at=1.0)
+    repo.update("MAN", finished_at=1.0)
+    assert repo.auto_decide("AUTO", "approve", 100, "Officer agent") and not repo.auto_decide("AUTO", "reject", 0, "Officer agent")
+    assert [r["claim_id"] for r in client.get("/api/claims?view=decided").json()] == ["AUTO"]
+    a = client.get("/api/claims/AUTO/agents").json()
+    assert a["auto"] and a["verdict"] == {"icon": "ok", "label": "Approve", "text": "₹100", "by": "Officer agent"} and "automatically" in a["messages"][-1]["text"]
+    m = client.get("/api/metrics").json()
+    assert (m["officer_decided"], m["auto_decided"], client.get("/api/live").json()["agreement"]["decided"]) == (0, 1, 0)
+    body = {"action": "override", "decision": "partial", "payable_amount": 50, "reason": "Checked the bill by phone"}
+    assert client.post("/api/claims/AUTO/decision", json=body, headers={"X-Officer": "officer AGENT"}).status_code == 400
+    assert client.post("/api/claims/AUTO/decision", json=body, headers={"X-Officer": "Asha"}).json()["overridden"]
+    assert client.get("/api/metrics").json()["officer_decided"] == 1
+
+
+def test_search_and_core_check(client):
+    for cid in ("S-1", "S_2"):
+        add(client, cid)
+    store("S-1", "approve", 100, 100, "fast_track").update("S-1", patient="Lalitha Bhatt", final_decision="approve", final_payable=100, officer="Asha", decided_at=1.0)
+    ids = lambda q, view="all": [r["claim_id"] for r in client.get("/api/claims", params={"q": q, "view": view}).json()]
+    assert ids("lalitha") == ["S-1"] == ids("s-1") == ids("BHATT", "decided") and ids("lalitha", "work") == [] and ids("nobody") == []
+    assert ids("s_") == ["S_2"] and ids("%") == [] and len(ids("sth24")) == 2 and ids("s_2", "work") == ["S_2"]
+    h = {"X-Officer": "Asha"}
+    assert client.post("/api/claims/S-1/reconcile", headers=h).status_code == 409                      # no core set up
+
+    class Core:
+        def get_claim_status(self, cid):
+            return {"status": "RECEIVED", "reference": "R1", "decision": "approve", "payable": self.pay}
+    from app.config import Settings
+    from app.main import create_app
+    from app.pipeline import build_context
+    ctx = build_context(Settings(), core=Core())
+    client = TestClient(create_app(Settings(), start_worker=False, ctx=ctx))
+    Core.pay = 100
+    assert client.post("/api/claims/S-1/reconcile", headers=h).json()["matched"]
+    Core.pay = 90
+    assert client.post("/api/claims/S-1/reconcile", headers=h).json()["differences"] == ["payable: here 100, core 90"]
+    assert client.post("/api/claims/S_2/reconcile", headers=h).status_code == 409

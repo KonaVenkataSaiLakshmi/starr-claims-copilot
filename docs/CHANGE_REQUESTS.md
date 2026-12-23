@@ -19,6 +19,13 @@ The `model:` section of the rules file holds the switches. They are versioned wi
 | `recover_missed_fields` | true | The model may point to a missed name, date or diagnosis, with a quote from the page |
 | `answer_min_match` | 0.5 | Share of the question's words a line must hold; below it the answer is "I don't know" |
 
+Automatic decisions are in the `decision:` section:
+
+| Setting | Now | Effect |
+|---|---|---|
+| `auto_decide` | approve, reject | Clean claims with these recommendations are decided without a person. `[]` = a person decides all |
+| `auto_decide_max_inr` | null | Bills above this always go to a person |
+
 No switch lets the model set an amount or a decision.
 
 `tests/test_change_request.py` rehearses steps 2 to 3 (new claim type plus co-pay in a new file, with v1 untouched and replayable).

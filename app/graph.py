@@ -14,6 +14,7 @@ Two graphs, deliberately different in how they route:
 """
 from __future__ import annotations
 
+import logging
 import re
 import time
 from datetime import date
@@ -28,7 +29,7 @@ from .claimdoc import analyze_files
 from .grounding import rank
 from .llm import LABEL_TOKENS, IncompleteReply, NoLLM, Usage, answer as llm_answer, locate_fields, review_claim
 from .policy import plan_key
-from .rules import Member, adjudicate, decide, parse_iso, pick_config
+from .rules import AUTO_OFFICER, Member, adjudicate, decide, parse_iso, pick_config, why_a_person
 
 
 # =============================================================================== claim workflow
@@ -53,6 +54,8 @@ class ClaimState(TypedDict, total=False):
     cfg: dict
     scratch: str
 
+
+log = logging.getLogger("starr.graph")
 
 LANES = {"approve": "fast_track", "partial": "standard", "query": "investigate", "reject": "reject_review"}
 
@@ -231,6 +234,8 @@ def build_claim_graph(ctx):
             "ocr_corrections": [{"label": i["label"], "amount": float(i["amount"])} for i in s["bill_items"] if i.get("corrected")],
             "needs_review": s["lane"] in ("investigate", "reject_review"),
         }
+        result["person_needed"] = why_a_person(s["decision"], adj, s["cfg"], billed=Decimal(str(tb or 0)), review=s["review"], assisted=s["assisted"],
+                                               member_source=s["member"].source, latin=all(getattr(p, "script", "latin") == "latin" for p in ca.pages), flags=flags)
         from . import outcome as outcome_mod
         result["outcome"] = outcome_mod.build(tb, adj.payable, s["decision"], s["reason"], result["fraud_flags"], sorted(set(adj.missing_facts)))
         analysis = {
@@ -252,7 +257,23 @@ def build_claim_graph(ctx):
                    {"decision": s["decision"], "payable": result["payable_amount"], "flags": result["fraud_flags"],
                     "rules_version": s["cfg"]["version"], "lane": s["lane"], "reason": s["reason"],
                     "clause_review": {k: s["review"][k] for k in ("status", "model", "notes")}})
+        if not result["person_needed"]:
+            _officer_agent(s["claim_id"], s["decision"], result["payable_amount"], s["reason"], s["cfg"]["version"])
         return {"result": result, "timings": timings}
+
+    def _officer_agent(claim_id: str, decision: str, payable: int, reason: str, version: str) -> None:
+        """Confirm the recommendation without a person. A person can still override it, with a reason, like any decision."""
+        from .soap import push_decision
+
+        if not repo.auto_decide(claim_id, decision, payable, AUTO_OFFICER):
+            return                                                                 # a person got there first
+        repo.audit(claim_id, AUTO_OFFICER, "officer.auto_decided", {"final": {"decision": decision, "payable": payable}, "reason": reason, "rules_version": version})
+        if ctx.core is not None and st.soap_push_decisions:
+            try:
+                repo.update(claim_id, push_state=push_decision(repo, ctx.core, claim_id, decision, payable, reason, 0)["state"])
+            except Exception as e:                                                 # the decision stands; the outbox keeps it for another try
+                repo.update(claim_id, push_state="failed")
+                log.warning("automatic decision for %s not pushed yet: %s", claim_id, e)
 
     g = StateGraph(ClaimState)
     for name, fn in (("extract", extract), ("member", member), ("fraud", fraud), ("adjudicate", adjudicate_node),

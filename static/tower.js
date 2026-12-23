@@ -9,7 +9,7 @@ const STAGES = [
   { id: "read", label: "Read", sub: "render · OCR · extract", steps: ["render", "ocr", "extract", "processing", "started"] },
   { id: "rules", label: "Rules", sub: "member · clauses · ₹", steps: ["member", "adjudicate", "explain", "triage", "persist"] },
   { id: "fraud", label: "Fraud", sub: "dup · dates · totals", steps: ["fraud"] },
-  { id: "officer", label: "Officer", sub: "review · override", steps: [] },
+  { id: "officer", label: "Officer", sub: "auto · person · override", steps: [] },
   { id: "core", label: "Core", sub: "SOAP push", steps: [] },
 ];
 

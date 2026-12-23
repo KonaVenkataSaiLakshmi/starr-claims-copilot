@@ -1,5 +1,14 @@
 # Changelog
 
+## Officer agent: clean claims are decided automatically (23 Dec, rules 2026-12-23.v3)
+- A clean approve or reject is now decided by the officer agent and shows under **Decided**. Partial and query go to a person.
+- It decides only when all hold: the policy came from the core, no fraud signal, no missing fact, no value the model had to find, English pages, and the clause review ran and agrees. A rejection also needs the review to confirm the rejecting clause.
+- Otherwise the claim waits for a person and says why. A person can override any automatic decision with a reason.
+- Control: `auto_decide` and `auto_decide_max_inr` in the rules file. `auto_decide: []` gives every decision to a person.
+- The queue opens on all claims, with search by claim, patient or policy number.
+- A decided claim has **Send to core** or, once sent, its core reference and **Check against core**, which reads it back and lists any difference (`POST /api/claims/{id}/reconcile`).
+- Audit action `officer.auto_decided`. Metrics count automatic and human decisions apart, so the override rate still measures people.
+
 ## Officer confirms by name (23 Dec)
 - The claim page button names what is being confirmed ("Confirm reject · ₹0"); it used to say "Approve" on a claim recommended for rejection. A claim to investigate has nothing to confirm: the officer decides with a reason.
 - Fixed: with a start date from the policy core, the new clause review stopped the claim with an error (v1.0.3 only). Covered by a test now.

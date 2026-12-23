@@ -1,0 +1,71 @@
+# Deterministic adjudication configuration. Numbers that come from the policy wording (room limits,
+# co-pay %, sub-limits, waiting periods) are read from the PDFs; this file holds everything the PDFs
+# do not state: how bill lines map to clauses, claim-type detection, and decision thresholds.
+# Changing scope mid-week (new claim type, new co-pay rule) = edit this file + add eval cases.
+version: "2026-12-23.v3"
+effective_from: "2000-01-01"
+summary: "As v2, and the officer agent decides clean approvals and rejections itself; partial and query go to a person."
+
+# Bill line categories (see app/extract.py BILL_LABELS) reduced pro rata when the room is over limit (clause 4.2)
+proportional_categories: [nursing, doctor_visit, surgeon, anaesthetist, ot]
+
+# Bill line categories that are never payable (clause 5.1)
+non_payable_categories: [admission_kit, toiletries, attendant, documentation, gloves, attendant_diet, telephone, cosmetic]
+
+# Decision thresholds
+decision:
+  approve_if_payable_ratio_at_least: 0.95   # payable/billed >= this can be "approve" (pay in full bar non-payables)
+  approve_cuts_allowed: ["5.1"]             # ... but only if every cut is under these clauses; any other cut makes it "partial"
+  auto_decide: [approve, reject]            # decided by the officer agent when every check in rules.why_a_person agrees; [] = a person decides all
+  auto_decide_max_inr: null                 # billed amount above which a person always decides, e.g. 100000; null = no limit
+
+# Matching on diagnosis + procedure text, ignoring case. `match` is a pattern that is enough on its own. `weak` counts only when
+# `unless` is not in the text, so a gallbladder stone is not a kidney stone and an umbilical hernia is not an inguinal one.
+# `keywords` (plain words) still works. First claim type that matches wins. `specific_waiting` -> clause 3.2.
+claim_types:
+  - id: cataract
+    match: 'cataract|phaco|intra ?ocular lens'
+    sublimit_clause: "4.3"
+    eyes_default: 1
+    specific_waiting: true
+  - id: inguinal_hernia
+    match: 'inguinal'
+    weak: 'hernia|herniorrhaphy|hernioplasty'
+    unless: 'umbilical|incisional|ventral|epigastric|femoral|hiatus|hiatal|diaphragmatic|disc'
+    specific_waiting: true
+  - id: knee_replacement
+    match: '\bknee[\s-]+(\w+[\s-]+){0,3}(replacement|arthroplasty)|(replacement|arthroplasty)[\s-]+(\w+[\s-]+){0,3}knee|\btk[ra]\b'
+    weak: 'arthroplasty'
+    unless: '\bhip\b|shoulder|elbow|ankle|\bknee\b'
+    specific_waiting: true
+  - id: hysterectomy
+    match: 'hysterectomy|\b(tah|tlh|lavh)\b'
+    specific_waiting: true
+  - id: kidney_stones
+    match: '\b(kidney|renal|ureter\w*|nephr\w*|staghorn)[\s-]+(\w+[\s-]+){0,3}(stone|calcul)|(stones?|calcul\w*)[\s-]+(in|of)[\s-]+(\w+[\s-]+){0,3}(kidney|ureter)|(nephro|uro|uretero)lithiasis|\b(pcnl|ursl|rirs|eswl)\b'
+    weak: 'calcul|lithotripsy'
+    unless: 'gall|bil[ei]|chole|bladder|saliva|pancrea|dental'
+    specific_waiting: true
+  - id: inpatient
+
+# Accidents: the initial waiting period 3.1 does not apply. "Acute kidney injury" is an illness, and a stroke is no accident.
+accident:
+  match: 'fracture|(?<!vascular )accident|trauma|\brta\b|\bburns?\b'
+  weak: 'injury'
+  unless: 'kidney|renal|liver|hepatic|lung|myocardial'
+
+# Excluded treatment (clause 5.2)
+excluded:
+  match: '(?<!non.)cosmetic|self.?inflicted'
+
+# Extra co-pay rules evaluated in addition to the one in each policy wording.
+# Each: {id, clause, pct, text, when: {plan, claim_type, min_age, max_age}} - all `when` keys must match; an unknown key is an error.
+extra_copay_rules: []
+
+# What the AI model may do. It never sets an amount or a decision: these switches only control what it reads and who looks next.
+model:
+  review_sections: ["3", "4", "5", "6"]     # policy sections it judges on every claim: waiting, limits, exclusions, cost sharing
+  disagreement_leaves_fast_track: true      # model and rules engine differ on a clause -> an officer looks properly
+  no_review_leaves_fast_track: true         # model did not answer -> the same
+  recover_missed_fields: true               # may point to a name, date or diagnosis the parser missed; used only if its quote is on the page
+  answer_min_match: 0.5                     # document answers: share of the question's words a line must hold, or the answer is "I don't know"
