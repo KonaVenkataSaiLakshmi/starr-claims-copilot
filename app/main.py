@@ -562,7 +562,7 @@ def create_app(settings: Settings | None = None, ctx: Context | None = None, sta
             if len(body.reason.strip()) < 10:
                 raise HTTPException(400, "override needs a written reason (at least 10 characters)")
             billed = (jload(r["result"])["fields"]["total_billed"]) or 0
-            if body.payable_amount > billed * 1.0 + 0.5 and body.decision != "query":
+            if billed and body.payable_amount > billed * 1.0 + 0.5 and body.decision != "query":     # a total nobody could read is no limit: the officer read the bill
                 raise HTTPException(400, "payable amount cannot exceed the billed total")
             if body.decision == "reject" and body.payable_amount != 0:
                 raise HTTPException(400, "a rejected claim pays nothing")

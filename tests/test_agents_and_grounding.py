@@ -269,6 +269,31 @@ def test_automatic_decisions_are_decided_counted_apart_and_can_be_overridden(cli
     assert client.get("/api/metrics").json()["officer_decided"] == 1
 
 
+PAYS = {"approve": 100, "partial": 50, "reject": 0, "query": 50}
+
+
+@pytest.mark.parametrize("auto", [False, True])
+@pytest.mark.parametrize("new", PAYS)
+@pytest.mark.parametrize("rec", PAYS)
+def test_an_officer_can_override_any_decision_to_any_other(client, rec, new, auto):
+    add(client, "O")
+    repo = store("O", rec, PAYS[rec], 100, "standard", ["name_age_mismatch"] if rec == "query" else [])
+    if auto:                                                                    # already decided by the officer agent
+        repo.update("O", final_decision=rec, final_payable=PAYS[rec], officer="Officer agent", decided_at=1.0)
+    for who, d in (("Asha", new), ("Ravi", "reject" if new != "reject" else "approve")):          # and a second officer can change it again
+        r = client.post("/api/claims/O/decision", headers={"X-Officer": who}, json={"action": "override", "decision": d, "payable_amount": PAYS[d], "reason": "Checked with the hospital"})
+        assert r.status_code == 200, r.text
+        c = client.get("/api/claims/O").json()
+        assert (c["final_decision"], c["final_payable"], c["officer"]) == (d, PAYS[d], who)
+
+
+def test_an_officer_can_pay_a_claim_whose_bill_could_not_be_read(client):
+    add(client, "U")
+    store("U", "query", 0, 0, "investigate", missing=["bill_amounts"])
+    r = client.post("/api/claims/U/decision", headers={"X-Officer": "Asha"}, json={"action": "override", "decision": "partial", "payable_amount": 4200, "reason": "Read the bill myself, page 2"})
+    assert r.status_code == 200 and client.get("/api/claims/U").json()["final_payable"] == 4200
+
+
 def test_search_and_core_check(client):
     for cid in ("S-1", "S_2"):
         add(client, cid)

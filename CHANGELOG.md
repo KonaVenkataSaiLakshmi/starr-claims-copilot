@@ -6,6 +6,7 @@
 - **Claimant page**: the officer mode is gone. A browser used in the workbench before could switch it to the officer's answers.
 - **Officer chatbot**: answers about a claim's documents show a picture of every page, with a larger preview, instead of raw addresses.
 - **Fixed: overriding to "reject" was refused** because the amount stayed at the recommended value. The amount now follows the choice (reject pays 0), the button names the decision it will save, and a missing reason is said clearly.
+- **An officer can override any decision to any other**, automatic ones included; all 16 combinations are tested. A claim whose bill total could not be read can now be paid too.
 - **Pressing a decision button twice** records it once. The buttons wait while the policy core answers.
 
 ## Two chatbots, and support tickets (23 Dec)
