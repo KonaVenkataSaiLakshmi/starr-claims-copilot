@@ -31,11 +31,16 @@ class Says:
 
 
 # ---------------------------------------------------------------- model answers
-@pytest.mark.parametrize("reply", ["The surgeon fee was 25,000 [p.2].", "Dr. Vikram Sethi treated the patient [p.2].", "R Mehta treated the patient.", "R Mehta [p.7]"],
-                         ids=["wrong amount", "wrong name", "no page", "page that does not exist"])
+@pytest.mark.parametrize("reply", ["The surgeon fee was 25,000 [p.2].", "Dr. Vikram Sethi treated the patient [p.2].", "Dr. Vikram Sethi treated the patient.", "It was a very good doctor.", "R Mehta [p.7]"],
+                         ids=["wrong amount", "wrong name", "wrong name without a page", "nothing to check", "page that does not exist"])
 def test_made_up_answers_are_never_shown(reply):
     out = answer(Says(reply), "Which doctor treated the patient?", CLAIM)
     assert out["mode"] == "extractive" and "R Mehta" in out["answer"] and out["citations"] == [2] and "Sethi" not in out["answer"]
+
+
+def test_a_true_answer_without_a_page_gets_the_page_code_finds():
+    out = answer(Says("R Mehta treated the patient."), "Which doctor treated the patient?", CLAIM)
+    assert (out["mode"], out["citations"], out["answer"]) == ("llm", [2], "R Mehta treated the patient [p.2]")
 
 
 def test_supported_answer_is_shown():
