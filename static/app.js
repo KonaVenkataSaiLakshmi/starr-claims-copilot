@@ -10,15 +10,36 @@ const h = (tag, attrs = {}, ...kids) => {
   return el;   // text is always inserted as text nodes: OCR output is untrusted and never parsed as HTML
 };
 const inr = n => n == null ? "-" : "₹" + Number(n).toLocaleString("en-IN", { maximumFractionDigits: 2 });
-const officer = () => ($("#officer").value || "").trim();
-$("#officer").value = localStorage.getItem("officer") || "";
-$("#officer").addEventListener("input", e => localStorage.setItem("officer", e.target.value));
+const officer = () => localStorage.getItem("officer") || "Pilot officer 1";
+const OTHER = "Another name…";
+function officerList() {   // the five pilot officers, plus a name typed earlier
+  const names = [1, 2, 3, 4, 5].map(n => "Pilot officer " + n); if (!names.includes(officer())) names.push(officer());
+  $("#officer").replaceChildren(...[...names, OTHER].map(n => h("option", { value: n }, n))); $("#officer").value = officer();
+}
+officerList();
+$("#officer").addEventListener("change", e => {
+  const name = e.target.value === OTHER ? (prompt("Your name, as it should appear in the audit trail") || "").trim() : e.target.value;
+  if (name.length >= 2) localStorage.setItem("officer", name);
+  officerList();
+});
 async function api(path, opts = {}) {
+  if (opts.method) seen.clear();   // something is being changed: what was remembered may no longer hold
   const r = await fetch(path, { ...opts, headers: { "X-Officer": officer(), ...(opts.body && !(opts.body instanceof FormData) ? { "content-type": "application/json" } : {}), ...(opts.headers || {}) } });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.detail || j.error || r.statusText);
   return j;
 }
+// Screens draw at once from the last answer seen (v.peek), then again from the server's reply.
+const seen = new Map();
+async function load(v, path) {
+  if (v.peek) { if (!seen.has(path)) throw new Error("not seen yet"); return seen.get(path); }
+  const j = await api(path); seen.delete(path); seen.set(path, j);
+  if (seen.size > 60) seen.delete(seen.keys().next().value);
+  return j;
+}
+async function fromMemory(v, draw) { v.peek = true; try { await draw(v); } catch (e) { /* first visit: "Loading…" stays */ } v.peek = false; }
+const ahead = path => { if (!seen.has(path)) load({}, path).catch(() => {}); };
+const claimPath = id => "/api/claims/" + encodeURIComponent(id) + "?wait=false";
 const badge = (v, label) => v ? h("span", { class: "badge b-" + v }, label || v.replace("_", " ")) : h("span", { class: "muted" }, "-");
 // Hosts without a background worker (Vercel) run waiting claims inside this request; elsewhere it returns at once.
 let working = false;
@@ -36,20 +57,21 @@ async function keepFresh(v, draw, ms) {
   await draw(v);
   if (v.isConnected) timer = setTimeout(() => keepFresh(v, x => draw(x).catch(() => {}), ms), ms);
 }
+async function show(v, draw, ms) { await fromMemory(v, draw); await (ms ? keepFresh(v, draw, ms) : draw(v)); }
 async function render() {
   clearTimeout(timer); setNav();
   // Every render gets its own element: a slow reply for a tab the user has left draws into a detached one and is never seen.
   const v = h("div", {}, h("p", { class: "hint" }, "Loading…")); $("#view").replaceChildren(v);
   try {
     if (openId) return await claimView(v, openId);
-    if (tab === "tower") return await keepFresh(v, towerView, 3000);
-    if (tab === "metrics") return await metricsView(v);
-    if (tab === "analytics") return await keepFresh(v, analyticsView, 5000);
-    if (tab === "evals") return await evalsView(v);
-    await keepFresh(v, queueView, 3000);
+    if (tab === "tower") return await show(v, towerView, 3000);
+    if (tab === "metrics") return await show(v, metricsView);
+    if (tab === "analytics") return await show(v, analyticsView, 5000);
+    if (tab === "evals") return await show(v, evalsView);
+    await show(v, queueView, 3000);
   } catch (e) { v.replaceChildren(h("p", { class: "flag" }, e.message)); }
 }
-let qView = "all", qOffset = 0, qFind = "", qTimer = null;
+let qView = "all", qOffset = 0, qFind = "", qTimer = null, hoverTimer = null;
 const findBox = h("input", { type: "search", placeholder: "Claim, patient or policy", "aria-label": "Search claims", style: "width:210px", oninput: () => { clearTimeout(qTimer); qTimer = setTimeout(() => { qFind = findBox.value.trim(); qOffset = 0; render(); }, 350); } });
 const QUEUES = [
   ["work", "All open", "Everything not decided yet: in progress first, then by lane priority and age."],
@@ -60,12 +82,10 @@ const QUEUES = [
   ["all", "All", "Every claim, newest first."]];
 const QPAGE = 50;
 async function queueView(v) {
-  const [counts, r] = await Promise.all([api("/api/queue/counts"), fetch(`/api/claims?view=${qView}&limit=${QPAGE}&offset=${qOffset}&q=${encodeURIComponent(qFind)}`, { headers: { "X-Officer": officer() } })]);
-  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
-  const rows = await r.json(); if (counts.processing) runWaiting();
-  const total = Number(r.headers.get("X-Total-Count") || rows.length);
+  const { counts, rows, total } = await load(v, `/api/queue?view=${qView}&limit=${QPAGE}&offset=${qOffset}&q=${encodeURIComponent(qFind)}`);
+  if (counts.processing && !v.peek) runWaiting();
   const t = h("table", {}, h("thead", {}, h("tr", {}, ...["Claim", "Patient", "Lane", "Decision", "Payable", "Billed", "Signals", "Status", "Machine time"].map((x, i) => h("th", { class: i === 4 || i === 5 ? "num" : "" }, x)))),
-    h("tbody", {}, rows.map(r => h("tr", { class: "click", onclick: () => { openId = r.claim_id; render(); } },
+    h("tbody", {}, rows.map(r => h("tr", { class: "click", onmouseenter: () => { clearTimeout(hoverTimer); hoverTimer = setTimeout(() => ahead(claimPath(r.claim_id)), 120); }, onmouseleave: () => clearTimeout(hoverTimer), onclick: () => { openId = r.claim_id; render(); } },
       h("td", {}, r.claim_id, r.legal_hold ? h("span", { class: "chip", title: "legal hold" }, "hold") : ""), h("td", {}, r.patient || "-"), h("td", {}, badge(r.lane)),
       h("td", {}, r.final_decision ? h("span", {}, decisionTag(r.final_decision), " ", h("span", { class: "muted" }, "by " + r.officer))
         : r.status === "ready" ? h("span", { title: "Recommended by the copilot; an officer decides" }, decisionTag(r.decision)) : h("span", { class: "muted" }, "-")),
@@ -84,7 +104,7 @@ async function queueView(v) {
   if (typing) findBox.focus();
 }
 async function metricsView(v) {
-  const m = await api("/api/metrics"), a = await api("/api/audit/verify");
+  const [m, a] = await Promise.all([load(v, "/api/metrics"), load(v, "/api/audit/verify")]);
   const card = (t, big, sub) => h("div", { class: "card" }, h("h3", {}, t), h("div", { class: "big" }, big), h("div", { class: "hint" }, sub));
   v.replaceChildren(h("div", { class: "metric" },
     card("Machine turnaround (median)", m.machine_turnaround_s.p50 != null ? m.machine_turnaround_s.p50 + " s" : "-", "p95 " + (m.machine_turnaround_s.p95 ?? "-") + " s · baseline today is " + m.baseline_turnaround_days + " days"),
@@ -122,7 +142,7 @@ const pct = x => x == null ? "-" : (x * 100).toFixed(x === 1 ? 0 : 1) + "%";
 const tile = (t, big, sub) => h("div", { class: "card" }, h("h3", {}, t), h("div", { class: "big" }, big), h("div", { class: "hint" }, sub || ""));
 const entries = o => Object.entries(o || {}).map(([label, value]) => ({ label: String(label), value })).sort((a, b) => b.value - a.value);
 async function analyticsView(v) {
-  const a = await api("/api/analytics");
+  const a = await load(v, "/api/analytics");
   if (!a.claims) return v.replaceChildren(h("p", { class: "muted" }, "No processed claims yet. Submit a claim to see live statistics."));
   const ms = a.step_latency_s, steps = Object.entries(ms).map(([k, o]) => ({ label: k, value: o.mean, color: "#7a8bff" }));
   v.replaceChildren(h("p", { class: "hint" }, "Live over all processed claims; refreshes every 5 s."),
@@ -138,7 +158,7 @@ async function analyticsView(v) {
         h("div", { class: "card" }, h("h3", {}, "Mean seconds per step"), barChart(steps, { fmt: x => x + " s" })))));
 }
 async function evalsView(v) {
-  const e = await api("/api/evals"), g = e.gold && e.gold.summary, st = e.stress;
+  const e = await load(v, "/api/evals"), g = e.gold && e.gold.summary, st = e.stress;
   if (!g) return v.replaceChildren(h("p", { class: "muted" }, "Run python evals/run_evals.py to produce a report."));
   const pe = g.payable_abs_error_inr, ff = g.fraud_flags;
   const conf = h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Gold ↓ / predicted →"), ...["approve", "partial", "reject", "query"].map(x => h("th", { class: "num" }, x)))),
@@ -170,17 +190,28 @@ function clauseReview(rv) {
 }
 
 // Once a claim is decided: send it to the core, or read it back from there and compare.
+// Who decided before, when a decision was changed: "Pilot officer 1: partial ₹49,725 → Pilot officer 3: approve ₹62,000".
+function decisionTrail(c) {
+  const steps = c.audit.filter(a => ["officer.approved", "officer.overridden", "officer.auto_decided"].includes(a.action));
+  return steps.length < 2 ? "" : h("div", { class: "hint" }, steps.map(a => { const f = a.detail.final || a.detail; return a.actor + ": " + f.decision + (f.payable != null ? " " + inr(f.payable) : ""); }).join(" → "));
+}
 function coreActions(c, id) {
   const sent = (c.outbox || []).filter(o => o.state === "confirmed").pop(), msg = h("span", { class: "hint" });
-  const act = (label, path, say) => h("button", { onclick: async e => { const b = e.target; b.disabled = true; msg.className = "hint"; msg.textContent = "Asking the core…"; try { if (!officer()) throw new Error("Enter your name at the top right first."); msg.textContent = say(await api(`/api/claims/${encodeURIComponent(id)}/${path}`, { method: "POST" })); } catch (x) { msg.textContent = x.message; msg.className = "flag"; } b.disabled = false; } }, label);
+  const act = (label, path, say) => h("button", { onclick: async e => { const b = e.target; b.disabled = true; msg.className = "hint"; msg.textContent = "Asking the core…"; try { msg.textContent = say(await api(`/api/claims/${encodeURIComponent(id)}/${path}`, { method: "POST" })); } catch (x) { msg.textContent = x.message; msg.className = "flag"; } b.disabled = false; } }, label);
   return h("span", {}, sent ? h("span", { class: "pill" }, "In core · " + sent.reference) : "", " ",
-    sent && sent.decision === c.final_decision && sent.amount === Math.round(c.final_payable) ? act("Check against core", "reconcile", r => r.matched ? "✓ The core has the same decision and amount" : "Does not match. " + r.differences.join("; "))
+    sent && sent.decision === c.final_decision && sent.amount === Math.round(c.final_payable) ? act("Check against core", "reconcile", r => r.matched ? `✓ The core has it: ${r.core.status.toLowerCase()}, ${inr(r.core.payable)}, ${r.core.reference}` : "Does not match. " + r.differences.join("; "))
       : act("Send to core", "push", r => r.state === "confirmed" ? "✓ Sent, reference " + r.reference : "Not confirmed: " + (r.error || r.state)), " ", msg);
 }
 
 async function claimView(v, id) {
-  const c = await api("/api/claims/" + encodeURIComponent(id) + "?wait=false");
+  const old = seen.get(claimPath(id));
+  if (old && old.status === "ready") drawClaim(v, id, old);
+  const c = await load(v, claimPath(id));
   if (unfinished(c)) runWaiting();
+  // Nothing new: leave the page alone, the officer may already be reading or typing in it.
+  if (!old || old.status !== "ready" || JSON.stringify(old) !== JSON.stringify(c)) drawClaim(v, id, c);
+}
+function drawClaim(v, id, c) {
   v.replaceChildren();
   if (c.status !== "ready") {
   v.append(h("p", {}, h("button", { onclick: () => { openId = null; render(); } }, "← Queue"), "  ", id, ": ", c.status === "failed" ? h("span", {}, h("span", { class: "flag" }, "failed: " + c.error), " ", h("button", { onclick: async () => { try { await api(`/api/claims/${encodeURIComponent(id)}/retry`, { method: "POST" }); render(); } catch (e) { alert(e.message); } } }, "Retry")) : "processing (" + c.step + ")…"));
@@ -228,11 +259,11 @@ async function claimView(v, id) {
   // decision bar
   const outcomeDecision = { full: "approve", partial: "partial", reject: "reject", unknown: "query" }[oc.label];
   const sel = h("select", {}, ["approve", "partial", "reject", "query"].map(d => h("option", { value: d, selected: d === (res.decision === "query" ? outcomeDecision : res.decision) }, d)));
-  const amt = h("input", { type: "number", min: 0, value: res.payable_amount, style: "width:110px" }), why = h("input", { placeholder: "Reason (required for an override)", style: "flex:1;min-width:220px" }), msg = h("span", { class: "hint" });
-  const send = async (action) => { try { if (!officer()) { $("#officer").focus(); $("#officer").classList.add("need"); throw new Error("Enter your name in the box at the top right. Approvals and overrides are recorded against it."); } const r = await api(`/api/claims/${encodeURIComponent(id)}/decision`, { method: "POST", body: JSON.stringify({ action, decision: sel.value, payable_amount: Number(amt.value), reason: why.value }) }); msg.textContent = (r.overridden ? "Override recorded. " : "Decision confirmed. ") + (r.core ? "Core: " + r.core.state : ""); setTimeout(render, 700); } catch (e) { msg.textContent = e.message; msg.className = "flag"; } };
+  const amt = h("input", { type: "number", min: 0, value: res.payable_amount, style: "width:110px" }), why = h("input", { placeholder: res.decision === "query" && !c.final_decision ? "Note or reason (required)" : "Reason (required for an override)", style: "flex:1;min-width:220px" }), msg = h("span", { class: "hint" });
+  const send = async (action) => { try { if (action === "approve" && res.decision === "query" && why.value.trim().length < 10) { why.focus(); throw new Error("Write a note of what is still open (at least 10 characters), then confirm the query."); } const r = await api(`/api/claims/${encodeURIComponent(id)}/decision`, { method: "POST", body: JSON.stringify({ action, decision: sel.value, payable_amount: Number(amt.value), reason: why.value }) }); msg.textContent = (r.overridden ? "Override recorded. " : "Decision confirmed. ") + (r.core ? "Core: " + r.core.state : ""); setTimeout(render, 700); } catch (e) { msg.textContent = e.message; msg.className = "flag"; } };
   const bar = h("div", { class: "bar" }, h("span", {}, "Recommended: ", decisionTag(res.decision), " ", h("span", { class: "pill" }, inr(res.payable_amount))), h("span", { class: "muted" }, res.reason),
-    c.final_decision ? h("span", {}, "Final: ", badge(c.final_decision), " ", h("span", { class: "pill" }, inr(c.final_payable)), " by " + c.officer) : "",
-    c.final_decision ? coreActions(c, id) : "", h("span", { class: "spacer" }), c.final_decision ? "" : h("button", { class: "primary", disabled: res.decision === "query", title: res.decision === "query" ? "A query must be resolved with an explicit override" : "", onclick: () => send("approve") }, res.decision === "query" ? "Needs your decision →" : `Confirm ${DECISION_WORD[res.decision].toLowerCase()} · ${inr(res.payable_amount)}`),
+    c.final_decision ? h("span", {}, "Final: ", badge(c.final_decision), " ", h("span", { class: "pill" }, inr(c.final_payable)), " by " + c.officer, decisionTrail(c)) : "",
+    c.final_decision ? coreActions(c, id) : "", h("span", { class: "spacer" }), c.final_decision ? "" : h("button", { class: "primary", title: res.decision === "query" ? "Sends the claim back with your note. To pay or reject it instead, use Override." : "", onclick: () => send("approve") }, res.decision === "query" ? "Confirm query" : `Confirm ${DECISION_WORD[res.decision].toLowerCase()} · ${inr(res.payable_amount)}`),
     sel, amt, why, h("button", { onclick: () => send("override") }, "Override"), msg);
   const shown = c.final_decision || res.decision; const cut = oc.billed - (c.final_payable ?? oc.payable);
   const banner = h("div", { class: "outcome d-" + shown }, mark(VERDICT_OF[shown], "", DECISION_WORD[shown]), h("div", {}, h("div", { class: "sub" }, c.final_decision ? "Decided by " + c.officer : "Recommended decision"), h("div", { class: "big" }, DECISION_WORD[shown])),

@@ -99,7 +99,7 @@ const fp = f => { const d = f.tp + f.fp; return d ? (100 * f.fp / d).toFixed(1) 
 const ACTION_COLOR = a => /fail|error|broken/.test(a) ? C.bad : /override|hold|retry|reconcile/.test(a) ? C.warn : /decision|approve|pushed|submitted/.test(a) ? C.ok : C.blue;
 
 async function towerView(v) {
-  const L = await api("/api/live"), A = L.awaiting, S = L.system, n = stationCounts(L);
+  const L = await load(v, "/api/live"), A = L.awaiting, S = L.system, n = stationCounts(L);
   if (Object.values(L.inflight || {}).some(x => x > 0)) runWaiting();
   const agreeN = L.agreement.decided ? 1 - L.agreement.overrides / L.agreement.decided : null;
   const within = Math.max(0, A.n - A.at_risk - A.breached);

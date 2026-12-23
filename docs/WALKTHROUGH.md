@@ -45,7 +45,7 @@ macOS: `brew install tesseract tesseract-lang poppler`. Debian/Ubuntu: `apt inst
    ```bash
    python scripts/seed_demo.py --pack <claims pack> --url http://localhost:8000
    ```
-6. **Open the workbench** at `http://localhost:8000`, type your name in the *Officer* box (needed to approve or override), open **Queue**, click a claim.
+6. **Open the workbench** at `http://localhost:8000`, pick who you are in the *Officer* list (decisions are recorded against it), open **Queue**, click a claim.
 7. **Try the claimant chat** at `/chat`: type a patient name and policy number, attach documents, send.
 
 ## B. Docker Compose (Postgres + MinIO + worker + Kafka-ready)
@@ -87,7 +87,6 @@ curl $HOST/api/eval/claims/C1/status
 |---|---|---|
 | Every claim is `query` | the policy core is not configured, so the first-policy-start date cannot be verified | set `SOAP_*`; for a local demo only, `CORE_FALLBACK=assume_eligible` |
 | `/health` says `setup_warnings` | it names the missing variable | set it, redeploy or restart |
-| Assistant answers "guest" lookups | no officer name entered | fine for reading; enter your name to approve/override |
 | Port 8000 busy | an old server is still running | `pkill -f "uvicorn app.main"` and start again |
 | `tesseract: not found` | local OCR needs the binary | install it (section 0), or use Azure (`OCR_ENGINE=azure`) |
 | Compose: `set POSTGRES_PASSWORD in .env` | secrets are required, no defaults | fill them in `.env` |

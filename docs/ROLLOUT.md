@@ -25,7 +25,7 @@ Machine turnaround (p50/p95), officer time to decision, end-to-end turnaround vs
 | Core down or slow | Outbox + retries + reconcile; decisions are never lost |
 | Mid-week scope change | Rules are data files; change = new file + changelog + re-run evals |
 | LLM hallucination | LLM never computes; quotes verified verbatim; works without LLM |
-| Automation bias | `query` cannot be approved without a reason; every number links to its source |
+| Automation bias | `query` cannot be confirmed without a written note, or changed without a reason; every number links to its source |
 | Data residency | Local OCR, on-prem compose, in-region LLM endpoint only |
 | Fraud false positives annoy officers | Each disagreement is re-read before flagging; flags show evidence |
 

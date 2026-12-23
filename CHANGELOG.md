@@ -1,5 +1,12 @@
 # Changelog
 
+## Faster screens, and a query can be confirmed (23 Dec)
+- The app now runs in Singapore (`sin1`), next to its database. It ran in Mumbai, so every query crossed the sea and back.
+- A single query is one round trip instead of three; the queue screen makes one call instead of two; searching no longer runs one query per claim found.
+- A screen seen before is drawn at once and then refreshed. Pointing at a claim in the queue starts loading it. Scripts and styles are kept by the browser until they change.
+- **Confirm query**: an officer confirms a query with a written note of what is open. Any other officer can later change any confirmed decision with a reason; the claim shows who decided what, and the audit trail records the previous decision and officer.
+- The Officer box is a list of the five pilot officers, or another name.
+
 ## Officer agent: clean claims are decided automatically (23 Dec, rules 2026-12-23.v3)
 - A clean approve or reject is now decided by the officer agent and shows under **Decided**. Partial and query go to a person.
 - It decides only when all hold: the policy came from the core, no fraud signal, no missing fact, no value the model had to find, English pages, and the clause review ran and agrees. A rejection also needs the review to confirm the rejecting clause.
@@ -7,6 +14,7 @@
 - Control: `auto_decide` and `auto_decide_max_inr` in the rules file. `auto_decide: []` gives every decision to a person.
 - The queue opens on all claims, with search by claim, patient or policy number.
 - A decided claim has **Send to core** or, once sent, its core reference and **Check against core**, which reads it back and lists any difference (`POST /api/claims/{id}/reconcile`).
+- Fixed: the sandbox core reports status, reference and amount but not the decision word, so a push whose answer was lost could never be settled by reconciliation. It is now matched on what the core sends.
 - Audit action `officer.auto_decided`. Metrics count automatic and human decisions apart, so the override rate still measures people.
 
 ## Officer confirms by name (23 Dec)

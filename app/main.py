@@ -1,6 +1,7 @@
 """HTTP API: the automated-test hook, the officer workbench API, metrics, copilot chat and the SOAP push."""
 from __future__ import annotations
 
+import hashlib
 import ipaddress
 import shutil
 import threading
@@ -32,12 +33,12 @@ from .db import Repo
 from .intake import IntakeEngine
 from .rules import AUTO_OFFICER
 from .report import build_report, render_html
-from .storage import BlobNotFound
+from .storage import BlobNotFound, get_json_gz
 from .pipeline import Context, Worker, build_context
 from .schemas import EvalStatus, IntakeReply
 from .pages import PageGone, page_jpeg
 from .storage import ingest_original, materialize
-from .soap import CoreError, push_decision, reconcile_pending
+from .soap import CoreError, core_differences, push_decision, reconcile_pending
 
 MAX_FILE_BYTES = 25 * 1024 * 1024
 MAX_FILES = 60
@@ -348,11 +349,19 @@ def create_app(settings: Settings | None = None, ctx: Context | None = None, sta
         if q.strip():
             rows, total = repo.search_claims(q.strip()[:80], v, limit, offset)
             response.headers["X-Total-Count"] = str(total)
-            return [summary(r, repo.flags_for([r["claim_id"] for r in rows])) for r in rows]
+            flags = repo.flags_for([r["claim_id"] for r in rows])
+            return [summary(r, flags) for r in rows]
         rows = repo.list_claims(status, limit, offset, lane, view=v)
         flags = repo.flags_for([r["claim_id"] for r in rows])
         response.headers["X-Total-Count"] = str(repo.count_view(v, status))
         return [summary(r, flags) for r in rows]
+
+    @app.get("/api/queue")
+    def queue_page(view: str = "all", limit: int = 50, offset: int = 0, q: str = ""):
+        """What the queue screen draws, in one call: the count of every filter, one page of claims and the total in the chosen filter."""
+        page, counts = Response(), C().repo.view_counts()
+        rows = list_claims(page, view=view, limit=limit, offset=offset, q=q)
+        return {"counts": counts, "rows": rows, "total": int(page.headers["X-Total-Count"])}
 
     @app.get("/api/queue/counts")
     def queue_counts():
@@ -380,7 +389,7 @@ def create_app(settings: Settings | None = None, ctx: Context | None = None, sta
         out = summary(r, c.repo.flags_for([claim_id]))
         out.update(result=jload(r["result"]), member=jload(r["member"]), timings=jload(r["timings"]),
                    audit=c.repo.audit_for(claim_id), rules_version=r["rules_version"])
-        an = c.repo.get_analysis(claim_id) if r["analysis_key"] else None
+        an = get_json_gz(c.blobs, r["analysis_key"]) if r["analysis_key"] else None
         if an:                                       # page text is large; the viewer fetches what it needs
             for p in an["pages"]:
                 p.pop("text", None)
@@ -465,8 +474,8 @@ def create_app(settings: Settings | None = None, ctx: Context | None = None, sta
         rec, rec_pay = r["decision"], int(r["payable"])
         prior = r["final_decision"]
         if body.action == "approve":
-            if rec == "query":
-                raise HTTPException(400, "a 'query' recommendation cannot be approved as-is: choose a decision with override and give a reason")
+            if rec == "query" and len(body.reason.strip()) < 10:      # confirming a query sends the claim back with questions: say what is open
+                raise HTTPException(400, "confirming a query needs a written note of what is still open (at least 10 characters)")
             decision, pay, reason = rec, rec_pay, body.reason.strip()
         else:
             if body.decision not in DECISIONS or body.payable_amount is None:
@@ -484,7 +493,7 @@ def create_app(settings: Settings | None = None, ctx: Context | None = None, sta
         c.repo.update(claim_id, final_decision=decision, final_payable=pay, officer=who, decided_at=time.time())
         c.repo.audit(claim_id, who, "officer.overridden" if overridden else "officer.approved",
                      {"recommended": {"decision": rec, "payable": rec_pay}, "final": {"decision": decision, "payable": pay},
-                      "reason": reason, "previous_final": prior, "revision": revision})
+                      "reason": reason, "previous_final": prior, "previous_officer": r["officer"], "revision": revision})
         out = {"claim_id": claim_id, "final_decision": decision, "final_payable": pay, "overridden": overridden}
         if c.core is not None and st.soap_push_decisions:
             out["core"] = _push(c, claim_id, decision, pay, reason or r["decision"], revision)
@@ -523,8 +532,8 @@ def create_app(settings: Settings | None = None, ctx: Context | None = None, sta
             core = c.core.get_claim_status(claim_id)
         except CoreError as e:
             raise HTTPException(502, f"the core did not answer: {e}")
-        mine = {"decision": r["final_decision"], "payable": int(r["final_payable"] or 0)}
-        diff = [f"{k}: here {v}, core {core[k] or 'nothing'}" for k, v in mine.items() if core[k] != v]
+        sent = c.repo._q("SELECT reference FROM outbox WHERE claim_id=? AND state='confirmed' ORDER BY updated DESC LIMIT 1", (claim_id,))
+        diff = core_differences(core, r["final_decision"], int(r["final_payable"] or 0), sent[0]["reference"] if sent else None)
         c.repo.audit(claim_id, who, "core.checked", {"matched": not diff, "core": core, "differences": diff})
         return {"matched": not diff, "differences": diff, "core": core}
 
@@ -843,15 +852,29 @@ def create_app(settings: Settings | None = None, ctx: Context | None = None, sta
     # ------------------------------------------------------------------------- workbench UI
     static = ROOT / "static"
     if static.exists():
-        app.mount("/static", StaticFiles(directory=static), name="static")
+        # Pages link their scripts and styles as /static/x.js?v=<hash of all static files>, so browsers can keep them for good.
+        stamp = hashlib.sha256(b"".join(p.read_bytes() for p in sorted(static.iterdir()) if p.is_file())).hexdigest()[:12]
+
+        class Stamped(StaticFiles):
+            async def get_response(self, path, scope):
+                r = await super().get_response(path, scope)
+                if r.status_code == 200 and scope.get("query_string") == f"v={stamp}".encode():
+                    r.headers["Cache-Control"] = "public, max-age=31536000, s-maxage=31536000, immutable"
+                return r
+
+        def page(name: str) -> Response:
+            html = re.sub(r'"(/static/[\w.-]+\.(?:js|css))"', rf'"\1?v={stamp}"', (static / name).read_text(encoding="utf-8"))
+            return Response(html, media_type="text/html; charset=utf-8", headers={"Cache-Control": "no-cache"})
+
+        app.mount("/static", Stamped(directory=static), name="static")
 
         @app.get("/")
         def index():
-            return FileResponse(static / "index.html")
+            return page("index.html")
 
         @app.get("/chat")
         def chat_page():
-            return FileResponse(static / "chat.html")
+            return page("chat.html")
 
     @app.exception_handler(Exception)
     async def unhandled(_: Request, exc: Exception):

@@ -263,14 +263,30 @@ def test_search_and_core_check(client):
 
     class Core:
         def get_claim_status(self, cid):
-            return {"status": "RECEIVED", "reference": "R1", "decision": "approve", "payable": self.pay}
+            return {"status": "RECEIVED", "reference": "R1", "decision": self.said, "payable": self.pay}
     from app.config import Settings
     from app.main import create_app
     from app.pipeline import build_context
     ctx = build_context(Settings(), core=Core())
     client = TestClient(create_app(Settings(), start_worker=False, ctx=ctx))
-    Core.pay = 100
+    Core.pay, Core.said = 100, ""                                                                     # the sandbox does not send the decision word
     assert client.post("/api/claims/S-1/reconcile", headers=h).json()["matched"]
     Core.pay = 90
     assert client.post("/api/claims/S-1/reconcile", headers=h).json()["differences"] == ["payable: here 100, core 90"]
+    Core.pay, Core.said = 100, "reject"
+    assert client.post("/api/claims/S-1/reconcile", headers=h).json()["differences"] == ["decision: here approve, core reject"]
     assert client.post("/api/claims/S_2/reconcile", headers=h).status_code == 409
+
+
+def test_a_push_with_a_lost_answer_is_settled_without_a_decision_word(tmp_path):
+    from app.db import Repo
+    from app.soap import reconcile_pending
+
+    class Core:
+        def get_claim_status(self, cid):
+            return {"status": "DECIDED" if cid == "A" else "PENDING", "reference": "R9" if cid == "A" else "", "decision": "", "payable": 0}
+    repo = Repo(tmp_path / "x.db", None)
+    for rid, cid in (("1", "A"), ("2", "B")):
+        repo.outbox_put(rid, cid, "reject", 0)
+    reconcile_pending(repo, Core())
+    assert (repo.outbox_get("1")["state"], repo.outbox_get("1")["reference"], repo.outbox_get("2")["state"]) == ("confirmed", "R9", "pending")

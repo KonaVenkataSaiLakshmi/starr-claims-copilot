@@ -1,6 +1,6 @@
 # Deploying on Vercel
 
-Vercel runs the API as a Python serverless function (`api/index.py`, region `bom1` = Mumbai). A function has no
+Vercel runs the API as a Python serverless function (`api/index.py`, region `sin1` = Singapore, next to the Neon database; keep the two in the same region, every query is a round trip). A function has no
 disk, no system binaries and no background threads, so four things differ from the self-hosted build:
 
 | Self-hosted | On Vercel |
@@ -15,7 +15,7 @@ disk, no system binaries and no background threads, so four things differ from t
 ## Steps
 
 1. **OCR** - in Azure create a *Document Intelligence* resource in **Central India**. Copy its endpoint and key. Use the S0 tier for real volume (the free tier allows 20 calls a minute and each page is one call).
-2. **Database** - add a Postgres database to the Vercel project (Marketplace: Neon, Supabase...), region Mumbai. Use the *pooled* connection string. The integration sets `POSTGRES_URL`; either name works.
+2. **Database** - add a Postgres database to the Vercel project (Marketplace: Neon, Supabase...), in the same region as `regions` in `vercel.json` (Neon: Singapore). Use the *pooled* connection string. The integration sets `POSTGRES_URL`; either name works.
 3. **Import the repository** in Vercel (framework preset: Other). Keep the detected settings.
 4. **Environment variables** (Production), all as secrets, none in the repo:
 
@@ -77,7 +77,7 @@ If nobody polls, nothing runs. For unattended processing add a Vercel Cron job (
 - **Word / Excel files** in the claimant chat need LibreOffice, which Vercel does not have: the chat asks for a PDF or photo instead.
 - **Re-reads**: when a bill's lines disagree with its printed total, the same independent re-read runs with Azure on a cropped line (two extra calls) instead of the local OpenCV path.
 - **Accuracy**: the 20/20 gold result was measured with local Tesseract. With Azure it must be re-measured: set the three Azure/OCR variables and run `python evals/run_evals.py --pack <claims pack>`.
-- **Data residency**: Azure Central India, Vercel `bom1` and an India-region database keep claim data in India. The LLM is separate: Groq processes text in the US, so use it for sample claims only and point `LLM_BASE_URL` at an in-region endpoint before real ones.
+- **Data residency**: the live demo reads documents in Azure Central India but runs and stores claims in **Singapore** (Vercel `sin1`, Neon `ap-southeast-1`). To keep claim data in India, use a Postgres in Mumbai and set `regions` to `bom1`. The LLM is separate: Groq processes text in the US, so use it for sample claims only and point `LLM_BASE_URL` at an in-region endpoint before real ones.
 
 ## Public address
 

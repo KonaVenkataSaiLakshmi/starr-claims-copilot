@@ -260,13 +260,26 @@ def push_decision(repo, core: CoreClient, claim_id: str, decision: str, amount: 
         raise
 
 
+def core_differences(core: dict, decision: str, amount: int, reference: str | None = None) -> list[str]:
+    """What the core's record of a claim says differently (empty = it has our decision). The sandbox reports status, reference and
+    amount but not the decision itself, so the decision is compared only when the core sends one."""
+    if core["status"].upper() in ("", "PENDING"):
+        return ["the core has no decision for this claim yet"]
+    out = [] if core["payable"] == amount else [f"payable: here {amount}, core {core['payable']}"]
+    if core["decision"] and core["decision"] != decision.lower():
+        out.append(f"decision: here {decision}, core {core['decision']}")
+    if reference and core["reference"] and core["reference"] != reference:
+        out.append(f"reference: here {reference}, core {core['reference']}")
+    return out
+
+
 def reconcile_pending(repo, core: CoreClient) -> list[dict]:
     """Settle outbox rows left in an uncertain state (crash, timeout) by asking the core what it has."""
     out = []
     for r in repo._q("SELECT * FROM outbox WHERE state IN ('pending','sending')"):
         try:
             st = core.get_claim_status(r["claim_id"])
-            if st["status"] and st["decision"] == r["decision"].lower() and st["payable"] == r["amount"]:
+            if not core_differences(st, r["decision"], r["amount"]):
                 repo.outbox_update(r["request_id"], state="confirmed", reference=st["reference"])
                 out.append({"request_id": r["request_id"], "state": "confirmed"})
             else:

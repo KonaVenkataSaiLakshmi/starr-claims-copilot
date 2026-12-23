@@ -1,4 +1,5 @@
 import os
+import re
 import shutil
 import time
 from pathlib import Path
@@ -79,12 +80,38 @@ def test_officer_rules(client):
     submit(client, "CLM004")
     h = {"X-Officer": "Priya"}
     assert client.post("/api/claims/CLM004/decision", json={"action": "approve"}).status_code == 400          # no officer
-    assert client.post("/api/claims/CLM032/decision", json={"action": "approve"}, headers=h).status_code == 400   # query can't be approved as-is
+    assert client.post("/api/claims/CLM032/decision", json={"action": "approve"}, headers=h).status_code == 400   # a query needs a note
     assert client.post("/api/claims/CLM032/decision", json={"action": "override", "decision": "reject", "payable_amount": 0, "reason": "dup"}, headers=h).status_code == 400
     ok = client.post("/api/claims/CLM032/decision", headers=h, json={"action": "override", "decision": "reject", "payable_amount": 0, "reason": "Duplicate of CLM004, confirmed"})
     assert ok.status_code == 200 and ok.json()["overridden"]
     assert client.get("/api/audit/verify").json()["intact"]
     assert client.get("/api/metrics").json()["officer_decided"] >= 1
+
+
+def test_a_query_is_confirmed_with_a_note_and_a_second_officer_can_change_it(client):
+    submit(client, "CLM008")
+    url, one, three = "/api/claims/CLM008/decision", {"X-Officer": "Pilot officer 1"}, {"X-Officer": "Pilot officer 3"}
+    rec = client.get("/api/claims/CLM008").json()
+    ok = client.post(url, headers=one, json={"action": "approve", "reason": "Hospital must send a corrected bill"})
+    assert ok.status_code == 200 and not ok.json()["overridden"]
+    assert (ok.json()["final_decision"], ok.json()["final_payable"]) == ("query", rec["payable"])
+    assert client.post(url, headers=three, json={"action": "override", "decision": "reject", "payable_amount": 0, "reason": "no"}).status_code == 400
+    assert client.post(url, headers=three, json={"action": "override", "decision": "reject", "payable_amount": 0, "reason": "Bill was altered, confirmed by hospital"}).status_code == 200
+    c = client.get("/api/claims/CLM008").json()
+    assert (c["final_decision"], c["officer"]) == ("reject", "Pilot officer 3")
+    last = [a for a in c["audit"] if a["action"].startswith("officer.")][-2:]
+    assert [a["actor"] for a in last] == ["Pilot officer 1", "Pilot officer 3"]
+    assert (last[1]["detail"]["previous_final"], last[1]["detail"]["previous_officer"]) == ("query", "Pilot officer 1")
+
+
+def test_queue_page_and_static_caching(client):
+    submit(client, "CLM004")
+    d = client.get("/api/queue?view=all&q=clm004").json()
+    assert d["total"] == 1 and d["rows"][0]["claim_id"] == "CLM004" and d["counts"]["all"] >= 1
+    assert client.get("/api/queue?view=nope").status_code == 400
+    link = re.search(r'/static/app\.js\?v=\w+', client.get("/").text).group()
+    assert "immutable" in client.get(link).headers["cache-control"]
+    assert "immutable" not in client.get("/static/app.js?v=old").headers.get("cache-control", "")
 
 
 def test_copilot_is_grounded_and_what_if_uses_rules(client):

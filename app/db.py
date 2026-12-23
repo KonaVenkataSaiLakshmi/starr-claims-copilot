@@ -125,7 +125,8 @@ class Repo:
         if self.pg:
             from psycopg.rows import dict_row
             from psycopg_pool import ConnectionPool
-            self.pool = ConnectionPool(t, min_size=1, max_size=pool_size, kwargs={"row_factory": dict_row, "prepare_threshold": None}, open=True)
+            self.pool = ConnectionPool(t, min_size=1, max_size=pool_size, open=True,
+                                       kwargs={"row_factory": dict_row, "prepare_threshold": None, "autocommit": True})   # see _tx
             self.pool.wait(timeout=30)
             self.blobs = blobs
         else:
@@ -150,7 +151,7 @@ class Repo:
     @contextmanager
     def _tx(self) -> Iterator[_Tx]:
         if self.pg:
-            with self.pool.connection() as conn:                       # commit on exit, rollback on error
+            with self.pool.connection() as conn, conn.transaction():       # commit on exit, rollback on error
                 def run(sql, args, rows):
                     cur = conn.execute(sql.replace("?", "%s"), args)
                     return cur.fetchall() if rows else cur.rowcount
@@ -175,11 +176,18 @@ class Repo:
                     self.conn.execute("ROLLBACK")
                     raise
 
+    # A single statement is atomic by itself, so it goes out alone: BEGIN and COMMIT would each cost another round trip.
     def _q(self, sql: str, args: tuple = ()) -> list[dict]:
+        if self.pg:
+            with self.pool.connection() as conn:
+                return conn.execute(sql.replace("?", "%s"), args).fetchall()
         with self._tx() as t:
             return t.q(sql, args)
 
     def _x(self, sql: str, args: tuple = ()) -> int:
+        if self.pg:
+            with self.pool.connection() as conn:
+                return conn.execute(sql.replace("?", "%s"), args).rowcount
         with self._tx() as t:
             return t.x(sql, args)
 

@@ -67,7 +67,7 @@ line.flow{stroke-width:3;stroke-dasharray:4 8;opacity:.35}line.flow.live{opacity
 .jt-row{margin-left:28px;word-break:break-word}.jt-k{color:#7a3e9d}.jt-c{color:var(--mute)}.jt-s{color:#127a3e}.jt-n{color:#0b5fff}.jt-b{color:#a15c00}.jt-null{color:var(--mute);font-style:italic}.jt-meta{color:var(--mute);margin-left:6px;font-size:11px}
 @media (prefers-color-scheme:dark){.jt-k{color:#c792ea}.jt-s{color:#7fd69d}.jt-n{color:#82aaff}.jt-b{color:#f0b04a}}
 .jt-sec{margin:8px 0;border:1px solid var(--line);border-radius:6px;padding:6px 10px;background:var(--card)}.jt-sec>summary{cursor:pointer;font-weight:600}
-#officer.need{outline:2px solid var(--warn);animation:pulse 1s 3}@keyframes pulse{50%{box-shadow:0 0 0 4px rgba(240,176,74,.4)}}
+@keyframes pulse{50%{box-shadow:0 0 0 4px rgba(240,176,74,.4)}}
 /* ---- queue filters ---- */
 .seg .cnt{margin-left:7px;font-size:12px;opacity:.75;font-variant-numeric:tabular-nums}.seg.warn:not(.primary){border-color:var(--warn);color:var(--warn)}
 /* ---- verdict marks: shape and colour both carry the meaning ---- */

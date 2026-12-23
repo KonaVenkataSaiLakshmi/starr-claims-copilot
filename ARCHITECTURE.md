@@ -8,7 +8,7 @@
 
 1. **Money and decisions are deterministic.** A `Decimal` rules engine produces every amount and the decision. No model computes or chooses.
 2. **Every value is traceable.** Fields carry (page, bounding box, text, OCR confidence). Ledger lines carry a reason and the policy clause that caused it.
-3. **Doubt goes to a human.** Any fraud flag or missing fact gives `query`, which cannot be approved without a written override reason.
+3. **Doubt goes to a human.** Any fraud flag or missing fact gives `query`. An officer confirms it with a written note (it goes back with questions) or overrides it with a reason.
 4. **The LLM reads clauses, code calculates.** On every claim one model call judges the policy clauses against the claim's facts, quotes them and words the reasons (`review_claim`). Quotes are verified verbatim, numbers and names against the source. A disagreement with the rules engine becomes a note for the officer and takes the claim off the fast track; it never changes an amount. If the model is down, the claim still completes and says its clauses were not reviewed.
 5. **Boring infrastructure, explicit scale seams.** One database, one object store, stateless workers. Each seam (queue, blob store, OCR engine, event sink) is an interface with a second implementation.
 
@@ -70,7 +70,7 @@ flowchart TB
         JS["Plain JS workbench<br/>SVG charts"] --- CH["Claimant chat"]
     end
     subgraph RUN["Run"]
-        DK["Docker Compose"] --- VC["Vercel<br/>region bom1"]
+        DK["Docker Compose"] --- VC["Vercel<br/>region sin1"]
     end
 ```
 

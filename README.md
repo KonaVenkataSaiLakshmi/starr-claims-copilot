@@ -97,7 +97,7 @@ python scripts/seed_demo.py --pack <claims pack>             # one claim per lan
 pytest -q                                                    # 116 tests (PostgreSQL variants with TEST_PG_URL=...)
 python evals/run_evals.py --pack <claims pack>               # gold set
 ```
-Then open the workbench, type your name in the **Officer** box (needed to approve or override), open **Queue** and click a claim. Full walkthrough with troubleshooting: [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md).
+Then open the workbench, pick who you are in the **Officer** list (decisions are recorded against it), open **Queue** and click a claim. Full walkthrough with troubleshooting: [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md).
 
 ## Configuration and secrets
 
@@ -162,7 +162,7 @@ flowchart LR
 - **Ingest:** 200 dpi render, OCR lines with bounding boxes, page classifier, regex and fuzzy parsers, cross-document name voting. The printed bill total is a checksum: a repair needs a one-digit hypothesis *and* an independent re-read.
 - **Adjudicate:** non-payables, room-rent cap, proportionate deduction, per-line rounding, sub-limits, co-pay, sum-insured ceiling, waiting periods, exclusions. Every line carries its clause.
 - **Fraud:** duplicate bills across claims, impossible dates, total mismatch, name or age mismatch. A claim waits for earlier claims on the same policy, so a resubmitted bill is always seen.
-- **Decide:** any flag or missing fact gives `query`; a `query` cannot be approved as-is. The **officer agent** decides clean `approve` and `reject` claims itself when the rules engine, the clause review and the core all agree (`rules.why_a_person`); partial and query go to a person, who can override anything. Lanes: `fast_track`, `standard`, `investigate`, `reject_review`.
+- **Decide:** any flag or missing fact gives `query`; a `query` is confirmed only with a written note. The **officer agent** decides clean `approve` and `reject` claims itself when the rules engine, the clause review and the core all agree (`rules.why_a_person`); partial and query go to a person, who can override anything. Lanes: `fast_track`, `standard`, `investigate`, `reject_review`.
 - **Trust:** hash-chained audit log, overrides need a reason, every field links to its source region, the policy-calculation tab shows where each rupee was deducted and under which clause.
 - **Assistants:** a patient name, claim id or policy number (typos tolerated) opens that claim's evidence; the claimant chat shows status only after a matching name and policy number.
 
