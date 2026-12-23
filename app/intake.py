@@ -4,10 +4,9 @@ Design rule: no free-form generation. The bot is a small state machine; every se
 from validated data (app/schemas.py). Typed values are `Declared` (self-reported; shown to the officer beside what
 the documents say, never used to compute money). Document facts come only from the OCR/extraction pipeline.
 
-What the claimant is NOT told: fraud signals and the recommended decision. Those go to the officer, so nobody can
-tune a document to what the checker looks for. After processing the claimant sees what was read from each document,
-what is missing or unreadable, and any difference between what they typed and what the documents say; a decision
-appears only once an officer has made it.
+About a filed claim the claimant is told its status and nothing else (`ClaimStatusOut`): no amount, reason, date, signal
+or recommendation. Anything more goes to a person: the claimant raises a support ticket, which carries the claim id and
+what they expect, and the support team answers it in the workbench.
 """
 from __future__ import annotations
 
@@ -24,8 +23,8 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from .ocr import ocr_image, render_pages
-from .schemas import (POLICY_RE, Checklist, Chip, Declared, DeclaredItem, IntakeReply, IntakeState, Message, Stage,
-                      Status, StoredDoc)
+from .schemas import (POLICY_RE, Checklist, Chip, ClaimStatusOut, Declared, DeclaredItem, IntakeReply, IntakeState, Message, Progress,
+                      Stage, Status, StoredDoc, TicketIn, TicketRef)
 from .injection import clean, scan
 from .rules import AUTO_OFFICER
 from .storage import ingest_original
@@ -102,11 +101,14 @@ _NOT_NAMES = {"yes", "no", "ok", "okay", "thanks", "thank", "thankyou", "you", "
 
 _INTENTS = [
     ("reset", r"\b(start over|new claim|reset|cancel this)\b"),
+    ("ticket", r"\b(support|help ?desk)\b.{0,20}\b(ticket|request|team)\b|\b(raise|open|create|log|submit)\b.{0,20}\b(ticket|complaint|grievance)\b"
+               r"|\b(talk|speak) (to|with) (a |an |some)?(person|human|one|agent|officer|support)|^\s*(ticket|support)[\s.!?]*$"),
     ("submit", r"^\s*(yes|y|ok|okay|confirm|submit|send|file it|go ahead|done|that'?s all|submit claim)[\s.!]*$|\bsubmit (it|my claim|claim)\b"),
     ("status", r"\b(status|where is|update|progress|any news|what happened)\b"),
     ("docs", r"\b(what|which) (documents?|papers?|files?)|\bwhat (do|should) i (upload|send|attach)|\bdocuments? (needed|required)\b"),
     ("how_long", r"\b(how long|when will|turnaround|how soon)\b"),
     ("privacy", r"\b(privacy|safe|secure|where (is|are) my data|data (stay|reside|stored))\b"),
+    ("why", r"\bwhy\b|\bexplain\b|\bdisagree\b|\bappeal\b|\bunfair\b"),
     ("help", r"^\s*(help|hi|hello|hey|namaste|namaskar|hlo|start)[\s.!?]*$|\bhelp\b"),
 ]
 
@@ -271,6 +273,33 @@ TYPE_LABEL = {"bill": "hospital bill", "discharge": "discharge summary", "prescr
               "id": "member ID card", "other": "an unrecognised document"}
 
 
+ONLY_STATUS = ("I can share the status of a claim here, not the reasons or amounts. To ask for more, raise a support ticket: "
+               "a person will answer it.")
+TICKET_NEEDS_CLAIM = "To raise a support ticket I need the claim it is about. Please send its policy number with the patient's name or the claim id."
+EXPECTATIONS = ["Please explain the decision on my claim", "Please have a person review my claim again", "Please tell me when my claim will be decided"]
+_WORD = {"approve": "approved", "partial": "approved_in_part", "reject": "not_payable", "query": "returned_with_questions"}
+
+
+def claim_state(row: dict) -> ClaimStatusOut:
+    if row["final_decision"]:
+        state = _WORD[row["final_decision"]]
+    else:                                                                    # a claim that failed is with a person too
+        state = {"queued": "received", "processing": "reading"}.get(row["status"], "in_review")
+    return ClaimStatusOut(claim_id=row["claim_id"], state=state, automatic=bool(row["final_decision"]) and row["officer"] == AUTO_OFFICER)
+
+
+class Said(list):
+    """The sentences of one reply, with the claim statuses and the ticket they speak of."""
+    def __init__(self, lines=(), claims=(), ticket: TicketRef | None = None):
+        super().__init__(lines)
+        self.claims, self.ticket = list(claims), ticket
+
+    def __iadd__(self, more):
+        if isinstance(more, Said):
+            self.claims, self.ticket = self.claims + more.claims, more.ticket or self.ticket
+        return super().__iadd__(more)
+
+
 class IntakeEngine:
     def __init__(self, ctx):
         self.ctx = ctx
@@ -322,11 +351,14 @@ class IntakeEngine:
         return out
 
     def _chips(self, st: IntakeState) -> list[Chip]:
+        if st.ticket_for:
+            return [*(Chip(label=x, send=x) for x in EXPECTATIONS), Chip(label="Cancel", send="cancel")]
+        mine = self._mine(st)
+        chips = [Chip(label="Raise a support ticket" + (f" for {c}" if len(mine) > 1 else ""), send=f"raise a support ticket for {c}") for c in mine[:3]]
         if st.stage is Stage.submitted:
-            return [Chip(label="Check status", send="status"), Chip(label="Start a new claim", send="start over")]
-        chips: list[Chip] = []
+            return [Chip(label="Check status", send="status"), *chips, Chip(label="Start a new claim", send="start over")]
         if not st.declared.policy_number:
-            return [Chip(label="What documents do I need?", send="what documents do I need")]
+            return [*chips, Chip(label="What documents do I need?", send="what documents do I need")]
         if st.docs:
             chips.append(Chip(label="Submit my claim", send="submit"))
         chips += [Chip(label="What documents do I need?", send="what documents do I need"), Chip(label="Is my data safe?", send="is my data safe")]
@@ -338,9 +370,8 @@ class IntakeEngine:
         if row:
             status = Status(row["status"])
             if status in (Status.queued, Status.processing) and row["progress"]:
-                import json
-                prog = json.loads(row["progress"])
-        return IntakeReply(session_id=st.session_id, claim_id=st.claim_id, stage=st.stage, messages=msgs, chips=self._chips(st),
+                prog = Progress.model_validate_json(row["progress"])
+        return IntakeReply(claims=getattr(msgs, "claims", []), ticket=getattr(msgs, "ticket", None), session_id=st.session_id, claim_id=st.claim_id, stage=st.stage, messages=msgs, chips=self._chips(st),
                            checklist=self._checklist(st), declared=st.declared, docs=st.docs, claim_status=status, progress=prog)
 
     # ----------------------------------------------------------------- incoming message
@@ -350,10 +381,14 @@ class IntakeEngine:
             raise KeyError(session_id)
         if len(st.messages) > MAX_MESSAGES:
             return self._reply(st, ["This conversation is long; please start a new one."])
-        out: list[str] = []
+        out = Said()
         text = (text or "").strip()
         if text:
             st.messages.append(Message(role="user", text=text[:4000], ts=time.time()))
+            if not files and (answer := self._ticket(st, text)) is not None:
+                self._say(st, answer, None)
+                self._save(st)
+                return self._reply(st, answer)
         if st.stage is Stage.submitted:
             p = parse_message(text) if text else None
             if p and p.intent == "reset":
@@ -366,6 +401,8 @@ class IntakeEngine:
                            "claims officer; I won't change a claim that is under review.")
             else:
                 out += self._status_lines(st)
+                if p and p.intent == "why":
+                    out.append(ONLY_STATUS)
             self._say(st, out, None)
             self._save(st)
             return self._reply(st, out)
@@ -395,6 +432,8 @@ class IntakeEngine:
                        "patient's name or the claim id. To file a new one, add your documents and say 'submit'.")
         elif p.intent == "help":
             out.append(GREETING)
+        elif p.intent == "why":
+            out.append(ONLY_STATUS if st.verified else TICKET_NEEDS_CLAIM)
 
         ready = bool(st.declared.policy_number) and bool(st.docs)
         if p.intent == "submit":
@@ -404,7 +443,7 @@ class IntakeEngine:
                 out.append("I don't have any documents yet. Please upload at least the hospital bill.")
             else:
                 return self._submit(st, out)
-        informational = p.intent in ("docs", "how_long", "privacy", "status", "help")
+        informational = p.intent in ("docs", "how_long", "privacy", "status", "help", "why")
         d = st.declared
         looked_up = self._existing_claim_lines(st, p)
         out += looked_up
@@ -475,26 +514,71 @@ class IntakeEngine:
                 return [f"I can't find claim {claim} under policy {policy}. Please check both."]
         else:
             rows = [r for r in self.repo.find_by_patient_policy(name, policy) if r["claim_id"] != st.claim_id]
-        return ["Here is what I found:\n" + "\n".join(self._filed(r) for r in rows)
-                + "\nTo file another claim, attach its documents here."] if rows else []
+        if not rows:
+            return []
+        states = [claim_state(r) for r in rows]
+        st.verified = list(dict.fromkeys([x.claim_id for x in states] + st.verified))[:10]
+        return Said(["\n".join(line for x in states for line in self._status_text(x))
+                     + "\nNeed more than the status? Raise a support ticket. To file another claim, attach its documents here."], states)
 
-    def _filed(self, r: dict) -> str:
-        """One filed claim, in the words a claimant may see: no signals, no recommendation."""
-        import json
-        if r["status"] in ("queued", "processing"):
-            pr = json.loads(r["progress"]) if r["progress"] else {}
-            state = f"being read now ({pr.get('step') or 'queued'})"
-        elif r["final_decision"]:
-            word = {"approve": "approved", "partial": "approved in part", "reject": "not payable", "query": "returned with questions"}[r["final_decision"]]
-            state = f"decided: {word}" + (f", ₹{int(r['final_payable']):,}" if r["final_decision"] in ("approve", "partial") and r["final_payable"] is not None else "")
-        elif r["status"] == "ready":
-            state = "read and waiting for a claims officer to review it"
-        else:
-            state = "being looked at by a claims officer"
-        f = (json.loads(r["result"]) if r["result"] else {}).get("fields") or {}
-        seen = [f"{label} {v}" for label, v in (("admitted", f.get("admission_date")), ("discharged", f.get("discharge_date")),
-                                               ("total billed", f"₹{float(f['total_billed']):,.0f}" if f.get("total_billed") else None)) if v]
-        return f"• Claim {r['claim_id']}: {state}." + (" " + ", ".join(seen).capitalize() + "." if seen else "")
+    def _status_text(self, c: ClaimStatusOut) -> list[str]:
+        """Everything a claimant is told about a claim: its status and that of their latest ticket."""
+        out = [c.text]
+        if c.automatic:
+            out[0] += " This was decided automatically." + (" If you disagree, raise a support ticket and a person will look at it." if c.state == "not_payable" else "")
+        if t := self.repo.ticket_latest(c.claim_id):
+            out.append(f"Support ticket {t['ticket_id']}: " + ("open, waiting for the support team." if t["status"] == "open" else f"answered. {t['answer']}"))
+        return out
+
+    # ----------------------------------------------------------------- support tickets
+    def _mine(self, st: IntakeState) -> list[str]:
+        """The claims this chat may raise a ticket for: the one filed here, and those whose policy number and name or id were given."""
+        return list(dict.fromkeys(([st.claim_id] if st.stage is Stage.submitted else []) + st.verified))
+
+    def _ticket(self, st: IntakeState, text: str) -> Said | None:
+        """The ticket conversation: which claim, what is expected, done. None: the message is not about a ticket."""
+        p = parse_message(text)
+        if st.ticket_for:
+            if re.fullmatch(r"(?i)\s*(cancel|never ?mind|no|stop|back)[\s.!]*", text):
+                st.ticket_for = None
+                return Said(["No ticket was raised."])
+            if p.intent in ("reset", "status") and len(text) < 25:              # moved on without writing a request
+                st.ticket_for = None
+                return None
+            return self._ticket_raise(st, text)
+        if p.intent != "ticket":
+            return None
+        claims: list[ClaimStatusOut] = []
+        mine = self._mine(st)
+        named = [c for c in mine if re.search(rf"(?<![\w-]){re.escape(c)}(?![\w-])", text, re.I)]
+        if not named and (p.policy or p.name or p.claim):                        # "raise a ticket for CLM031, policy STH2401665"
+            found = self._lookup(st, p.name or st.declared.patient_name, p.policy or st.declared.policy_number, p.claim)
+            if not isinstance(found, Said):
+                return Said(found or [TICKET_NEEDS_CLAIM])
+            claims = found.claims
+            named = [c.claim_id for c in claims]
+        about = named or mine
+        if not about:
+            return Said([TICKET_NEEDS_CLAIM])
+        if len(about) > 1:
+            return Said(["Which claim is it about? " + ", ".join(about) + "."], claims)
+        st.ticket_for = about[0]
+        return Said([f"What do you expect from the support team about claim {st.ticket_for}? Choose below or write it in your own words."], claims)
+
+    def _ticket_raise(self, st: IntakeState, text: str) -> Said:
+        orders = scan(text)                                                      # the same rule as everywhere: orders to the software are dropped
+        try:
+            req = TicketIn(claim_id=st.ticket_for, expectation=clean(text) if orders else text)
+        except ValidationError:
+            return Said(["Please write in a sentence or two (10 to 1,000 characters) what you expect from the support team, or say 'cancel'."])
+        t = self.repo.ticket_raise(req.claim_id, req.expectation)
+        self.repo.audit(req.claim_id, "claimant", "ticket.updated" if t["added"] else "ticket.raised", {"ticket": t["ticket_id"]})
+        if orders:
+            self.repo.audit(req.claim_id, "claimant", "security.instructions_in_chat", {"found": [orders[0]["quote"][:180]]})
+        st.ticket_for = None
+        done = f"Added to your open support ticket {t['ticket_id']}" if t["added"] else f"Support ticket {t['ticket_id']} is raised"
+        return Said([f"{done} for claim {req.claim_id}. You asked: “{req.expectation}” The support team's answer will appear here when you check the claim's status."],
+                    ticket=TicketRef(ticket_id=t["ticket_id"], claim_id=t["claim_id"], status=t["status"]))
 
     # ----------------------------------------------------------------- applying typed details
     def _apply_text(self, st: IntakeState, p: Parsed) -> list[str]:
@@ -659,83 +743,18 @@ class IntakeEngine:
         if st.stage is not Stage.submitted:
             return self._reply(st, [])
         row = self.repo.get_claim(st.claim_id)
-        out: list[str] = []
-        if row and row["status"] != st.last_reported and row["status"] in ("ready", "failed"):
-            out = self._decided(row) if row["final_decision"] else self._report(st, row)
-            st.last_reported = "decided" if row["final_decision"] else row["status"]
-            self._say(st, out, None)
-            self._save(st)
-        elif row and row["final_decision"] and st.last_reported != "decided":
-            out = self._decided(row)
-            st.last_reported = "decided"
+        out = Said()
+        now = ("decided" if row["final_decision"] else row["status"]) if row else None
+        if now in ("ready", "failed", "decided") and now != st.last_reported:     # said once per change
+            out = self._status_lines(st)
+            st.last_reported = now
             self._say(st, out, None)
             self._save(st)
         return self._reply(st, out, row)
 
-    def _status_lines(self, st: IntakeState) -> list[str]:
+    def _status_lines(self, st: IntakeState) -> Said:
         row = self.repo.get_claim(st.claim_id)
         if not row:
-            return ["I can't find that claim right now; please try again shortly."]
-        s = row["status"]
-        if s in ("queued", "processing"):
-            import json
-            pr = json.loads(row["progress"]) if row["progress"] else {}
-            step = pr.get("step") or "queued"
-            tail = f" ({pr['done']}/{pr['total']})" if pr.get("total") else ""
-            return [f"Your claim {st.claim_id} is being processed: {step}{tail}."]
-        if row["final_decision"]:
-            return self._decided(row)
-        if s == "ready":
-            return self._report(st, row)
-        return [f"I couldn't finish reading your documents (claim {st.claim_id}). A claims officer has been alerted and will contact you."]
-
-    def _decided(self, row) -> list[str]:
-        dec = row["final_decision"]
-        amt = row["final_payable"]
-        word = {"approve": "approved", "partial": "approved in part", "reject": "not payable", "query": "returned with questions"}.get(dec, dec)
-        auto = row["officer"] == AUTO_OFFICER
-        txt = f"Your claim was decided automatically: {word}." if auto else f"A claims officer has reviewed your claim: {word}."
-        if dec in ("approve", "partial") and amt is not None:
-            txt += f" Approved amount: ₹{int(amt):,}."
-        if auto and dec == "reject":
-            txt += " If you think this is wrong, ask Starr for a claims officer to review it."
-        return [txt + " You'll receive the written decision with the reasons from Starr."]
-
-    def _report(self, st: IntakeState, row) -> list[str]:
-        import json
-        if row["status"] == "failed":
-            return ["I couldn't finish reading your documents. A claims officer has been alerted and will contact you."]
-        res = json.loads(row["result"]) if row["result"] else {}
-        f = res.get("fields") or {}
-        out = []
-        got = []
-        for k, label in (("patient_name", "patient"), ("admission_date", "admitted"), ("discharge_date", "discharged"),
-                         ("diagnosis", "diagnosis"), ("total_billed", "total billed")):
-            v = f.get(k)
-            if v not in (None, ""):
-                got.append(f"{label}: " + (f"₹{float(v):,.2f}" if k == "total_billed" else str(v)))
-        out.append("I've read your documents. " + ("What I found: " + "; ".join(got) + "." if got else "I couldn't read the key details clearly."))
-        d = st.declared
-        diffs = []
-        if d.patient_name and f.get("patient_name") and d.patient_name.lower() != str(f["patient_name"]).lower():
-            diffs.append(f"patient name (you: {d.patient_name}; documents: {f['patient_name']})")
-        for k, lab in (("admission_date", "admission date"), ("discharge_date", "discharge date")):
-            if getattr(d, k) and f.get(k) and str(getattr(d, k)) != str(f[k]):
-                diffs.append(f"{lab} (you: {getattr(d, k)}; documents: {f[k]})")
-        if d.claimed_amount is not None and f.get("total_billed") not in (None, "") and abs(float(d.claimed_amount) - float(f["total_billed"])) > 0.5:
-            diffs.append(f"total (you: ₹{d.claimed_amount:,.2f}; bill: ₹{float(f['total_billed']):,.2f})")
-        if diffs:
-            out.append("Please check these differences between what you typed and the documents: " + "; ".join(diffs) + ".")
-        missing = []
-        an = self.repo.get_analysis(st.claim_id) if row["analysis_key"] else None
-        types = {p["doc_type"] for p in (an or {}).get("pages", [])}
-        if types:
-            if "bill" not in types:
-                missing.append("the final hospital bill")
-            if "discharge" not in types:
-                missing.append("the discharge summary")
-        if missing:
-            out.append("It looks like I'm missing " + " and ".join(missing) + ". Reply 'start over' only if you want to file again; "
-                       "your claims officer may also ask you for it.")
-        out.append("Your claim is now with a claims officer for review. I'll tell you here when there's a decision.")
-        return out
+            return Said(["I can't find that claim right now; please try again shortly."])
+        c = claim_state(row)
+        return Said(["\n".join(self._status_text(c))], [c])

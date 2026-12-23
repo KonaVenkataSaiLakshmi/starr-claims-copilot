@@ -256,7 +256,7 @@ flowchart TD
 | Output checks | quotes, numbers, names and pages must be in the source | `grounding.py` |
 | A person looks | the claim is never decided automatically, and the page and words are shown | `rules.why_a_person` |
 
-The amount and the recommendation stay what the rules engine calculated; the test hook's reply keeps its exact form. In the claimant chat, such a message is noted and answered with a fixed sentence; that chat uses no model.
+The amount and the recommendation stay what the rules engine calculated; the test hook's reply keeps its exact form. In the claimant chatbot, such a message is noted and answered with a fixed sentence; that chat uses no model.
 
 **Tested** in `tests/test_injection.py`: 16 attack wordings are caught, 18 ordinary hospital phrases are left alone, a model that obeys the attacker changes nothing, and a real scanned page with an order goes to a person with the same payable. On the 286 pages of the claims pack there was no false alarm. **Limit:** detection works on English patterns, so a new wording or another language can pass the scan. The other layers do not depend on it.
 
@@ -305,15 +305,36 @@ The gold claims were also used to tune the bill reader, so this guards against r
 
 ## 11. Chats
 
-| | Officer assistant | Claimant chat |
+| | Officer chatbot | Claimant chatbot |
 |---|---|---|
 | Find a claim by | claim id, policy number or patient name, each on its own | policy number **with** the patient's name or the claim id |
-| Shows | the full record: calculation, signals, audit, documents | status, dates, bill total and the final decision; never signals or the recommendation |
+| Shows | the full record: calculation, signals, audit, documents | the status only; no amount, date, reason, signal or recommendation |
+| Anything more | open the claim | a support ticket with the claim id and what the claimant expects |
+| Reply shape (Pydantic) | `Reply`, `CopilotReply` | `IntakeReply` with `ClaimStatusOut`, which refuses any extra field |
 | Language model | only for questions no skill covers | none: fixed sentences filled with checked values |
 | Memory | up to 5 claims in focus, last 8 turns | the claim being filed |
 | Logged | every claim opened, with the officer's name | every submission |
 
-An officer who types a name, policy number or claim id on the claimant page is switched to officer mode. One fact alone gives a claimant the same reply whether or not the claim exists. Assistant skills are small Python files in `skills/`. Old chats can be reopened for `CHAT_HISTORY_DAYS` (30).
+An officer who types a name, policy number or claim id on the claimant page is switched to the officer chatbot. One fact alone gives a claimant the same reply whether or not the claim exists. Assistant skills are small Python files in `skills/`. Old chats can be reopened for `CHAT_HISTORY_DAYS` (30).
+
+```mermaid
+sequenceDiagram
+    actor C as Claimant
+    participant B as Claimant chatbot
+    participant D as Database
+    actor S as Support team
+    C->>B: policy number + name or claim id
+    B-->>C: status of the claim, "Raise a support ticket"
+    C->>B: taps it, writes what they expect
+    B->>D: ticket (claim id, patient, expectation) + audit entry
+    S->>D: Support tab: answers and closes
+    C->>B: checks the claim again
+    B-->>C: status and the answer
+```
+
+A ticket can be raised only for a claim filed in that chat or shown to be the claimant's. A claim has one open ticket at a time; a further request is added to it. The audit log keeps the ticket number, not the words. The claimant chatbot has no login yet: restricting it to named users is planned for a later release.
+
+When the model could not be used for an officer's question (free limit, no reply, or an answer that failed the checks), the chat says so and shows a word search of the documents instead.
 
 ## 12. Data model and storage
 
@@ -329,6 +350,7 @@ erDiagram
     claims ||--o{ kb_prescriptions : "medicines"
     claims ||--o{ audit : logs
     claims ||--o{ outbox : "core pushes"
+    claims ||--o{ tickets : "support requests"
     claims {
         text claim_id PK
         text policy_number
@@ -362,7 +384,7 @@ erDiagram
 | Analysis record | `analysis/<claim>.json.gz` (fields, evidence, page text) | kept with the claim |
 | Thumbnail | `thumbs/…` (360 px JPEG) | cache |
 
-Schema changes are versioned migrations (currently 7), applied under an advisory lock so replicas can start together.
+Schema changes are versioned migrations (currently 9), applied under an advisory lock so replicas can start together.
 
 **Audit.** One global hash chain (`hash = H(prev_hash, event)`), appended under an advisory lock; `/api/audit/verify` walks it incrementally from checkpoints. Editing any past event breaks every later hash.
 
@@ -435,7 +457,7 @@ Sizing for the brief: about 1,330 claims and 33,000 pages a day, roughly 55 clai
 ## 16. Security and residency
 
 - **Before real claims:** app, database, document reading, language model, backups and logs must be in India or on the insurer's servers. With Docker Compose and Tesseract no page leaves the building; the model endpoint must be one in India.
-- **What the model is sent:** the clause review gets claim facts without name, policy number or hospital. A question in the officer assistant, or a missed field, sends page text, which can contain names.
+- **What the model is sent:** the clause review gets claim facts without name, policy number or hospital. A question in the officer chatbot, or a missed field, sends page text, which can contain names.
 - **The live site has no login**, because reviewers must be able to open it. `OFFICER_TOKEN` protects officer endpoints; a real deployment needs the insurer's sign-in in front.
 - **Secrets** come only from the environment. A test fails the build if one is committed, and `/health` shows only whether each is set. [docs/SECRETS.md](docs/SECRETS.md)
 - **Downloads** for the test hook are http(s) only, limited in size and number, and blocked from private addresses.

@@ -376,6 +376,8 @@ class CopilotState(TypedDict, total=False):
 
 INTENT_RULES: list[tuple[str, re.Pattern]] = [
     ("what_if", re.compile(r"\bwhat if\b|\bsuppose\b|\bif (the|it|she|he|they)\b.*\b(was|were|had|is)\b|\bwould (the )?(payable|amount)\b|\bhypothetical", re.I)),
+    ("explain_line", re.compile(r"\b(gap|shortfall|short ?paid|under ?paid|deductions?|deducted)\b|\b(difference|balance)\b.*\b(bill|billed|paid|payable|amount)\b"
+                                r"|\b(bill|billed|paid|payable|amount)\b.*\b(difference|balance)\b", re.I)),
     ("decision", re.compile("|".join(f"(?:{p})" for p in ASKS_DECISION), re.I)),
     ("fraud_why", re.compile(r"\b(flag|flagged|fraud|suspicious|duplicate|mismatch|tamper|forg)", re.I)),
     ("explain_line", re.compile(r"\b(why|how)\b.*\b(deduct|reduc|payable|paid|pay|capped|cut|lower|less|disallow|not payable|amount|proportion)|\bexplain\b|\bcalculation\b|\bbreak ?down\b", re.I)),
@@ -440,7 +442,9 @@ def build_copilot_graph(ctx):
         lines = named or [ln for ln in ledger if ln["payable"] < ln["billed"] - 0.005]
         if not lines:
             return {"answer": f"Every line is payable in full. Payable INR {d['result']['payable_amount']}.", "citations": [], "detail": {}}
-        out = [f"- {ln['label']}: billed {ln['billed']:,.0f}, payable {ln['payable']:,.2f}. {ln.get('explanation') or ln['reason']}" for ln in lines]
+        billed, payable = sum(ln["billed"] for ln in ledger), d["result"]["payable_amount"]
+        out = [] if named else [f"Billed INR {billed:,.0f}, payable INR {payable:,.0f}: INR {billed - payable:,.0f} is not payable."]
+        out += [f"- {ln['label']}: billed {ln['billed']:,.0f}, payable {ln['payable']:,.2f}. {ln.get('explanation') or ln['reason']}" for ln in lines]
         cl = sorted({c for ln in lines for c in ln["clauses"]})
         return {"answer": "\n".join(out), "citations": [{"clause": c} for c in cl], "detail": {"lines": lines}}
 
@@ -523,7 +527,7 @@ def build_copilot_graph(ctx):
         load(s["claim_id"])
         out = ask(ctx, s["claim_id"], s["question"])
         return {"answer": out["answer"], "citations": [{"page": c} for c in out["citations"]] + [{"clause": c} for c in out.get("clauses") or []],
-                "cost_inr": s.get("cost_inr", 0) + out["usage"].cost_inr(*ctx.llm.inr_per_mtok), "detail": {"mode": out["mode"], "grounded": out["grounded"]}}
+                "cost_inr": s.get("cost_inr", 0) + out["usage"].cost_inr(*ctx.llm.inr_per_mtok), "detail": {"mode": out["mode"], "grounded": out["grounded"], "note": out.get("note")}}
 
     def respond(s: CopilotState) -> CopilotState:
         return {"answer": s["answer"]}

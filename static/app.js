@@ -68,6 +68,7 @@ async function render() {
     if (tab === "metrics") return await show(v, metricsView);
     if (tab === "analytics") return await show(v, analyticsView, 5000);
     if (tab === "rollout") return await show(v, rolloutView);
+    if (tab === "support") return await show(v, supportView);
     if (tab === "evals") return await show(v, evalsView);
     await show(v, queueView, 3000);
   } catch (e) { v.replaceChildren(h("p", { class: "flag" }, e.message)); }
@@ -104,6 +105,25 @@ async function queueView(v) {
     h("p", { class: "hint" }, QUEUES.find(q => q[0] === qView)[2]), rows.length ? t : h("p", { class: "card muted" }, qFind ? `No claim here matches "${qFind}".` : "No claims here right now."));
   if (typing) findBox.focus();
 }
+// Tickets claimants raise in their chatbot. The answer typed here is what the claimant reads next time they check the claim.
+function ticketCount(n) { document.querySelector('nav [data-tab="support"]').textContent = n ? `Support (${n})` : "Support"; }
+async function supportView(v) {
+  const { open, rows } = await load(v, "/api/tickets"); ticketCount(open);
+  const when = t => new Date(t * 1000).toLocaleString();
+  const card = t => {
+    const box = h("textarea", { rows: 2, maxlength: 1000, placeholder: "Answer to the claimant (10 characters or more)", "aria-label": "Answer to " + t.ticket_id, style: "width:100%;box-sizing:border-box;margin:8px 0" }), msg = h("span", { style: "color:var(--bad)" });
+    const send = async () => { msg.textContent = ""; try { await api(`/api/tickets/${encodeURIComponent(t.ticket_id)}/close`, { method: "POST", body: JSON.stringify({ answer: box.value.trim() }) }); render(); } catch (e) { msg.textContent = box.value.trim().length < 10 ? "Write an answer of at least 10 characters." : e.message; } };
+    return h("div", { class: "card", style: "margin-bottom:10px" },
+      h("div", { class: "row" }, h("b", {}, t.ticket_id), h("a", { class: "lnk", onclick: () => { openId = t.claim_id; render(); } }, t.claim_id), h("span", { class: "muted" }, [t.patient, t.policy_number].filter(Boolean).join(" · ")),
+        h("span", { class: "spacer" }), h("span", { class: "hint" }, t.status === "open" ? "raised " + when(t.created) : `answered by ${t.closed_by}, ${when(t.closed_at)}`)),
+      h("p", { style: "white-space:pre-wrap;margin:8px 0" }, h("span", { class: "muted" }, "Expects: "), t.expectation),
+      t.status === "open" ? h("div", {}, box, h("div", { class: "row" }, h("button", { class: "primary", onclick: send }, "Send answer and close"), msg)) : h("p", { class: "muted" }, "Answer: " + t.answer));
+  };
+  const part = (title, list, none) => h("div", {}, h("h3", {}, title), list.length ? list.map(card) : h("p", { class: "card muted" }, none));
+  v.replaceChildren(h("p", { class: "hint" }, "Requests raised in the claimant chatbot. Claimants see only the status of a claim there; anything more is answered here by a person."),
+    part(`Open (${open})`, rows.filter(t => t.status === "open"), "No open tickets."), part("Answered", rows.filter(t => t.status !== "open"), "None yet."));
+}
+api("/api/tickets?limit=1").then(r => ticketCount(r.open)).catch(() => {});
 async function metricsView(v) {
   const [m, a] = await Promise.all([load(v, "/api/metrics"), load(v, "/api/audit/verify")]);
   const card = (t, big, sub) => h("div", { class: "card" }, h("h3", {}, t), h("div", { class: "big" }, big), h("div", { class: "hint" }, sub));
@@ -244,8 +264,10 @@ function drawClaim(v, id, c) {
   const flags = res.flags.length ? res.flags.map(f => h("div", { class: "card" }, h("span", { class: "flag" }, f.code), " ", f.detail, " ", (f.evidence || []).slice(0, 4).map(e => link(e)))) : [h("p", { class: "muted" }, "No fraud or quality signals.")];
   const audit = h("div", { class: "audit" }, c.audit.map(a => h("details", { class: "jt-node", style: "margin:2px 0" }, h("summary", {}, h("b", {}, a.action), " · ", a.actor, " · ", new Date(a.ts * 1000).toLocaleString()), jsonTree(a.detail, { open: 1 }))));
   const chatlog = h("div", { class: "chat" }), q = h("input", { placeholder: "Ask about this claim…", style: "flex:1" });
-  const ask = async () => { const text = q.value.trim(); if (!text) return; q.value = ""; chatlog.append(h("div", { class: "msg q" }, text)); try { const r = await api(`/api/claims/${encodeURIComponent(id)}/chat`, { method: "POST", body: JSON.stringify({ question: text }) }); chatlog.append(h("div", { class: "msg a" }, r.answer, h("div", { class: "hint" }, `understood as: ${r.intent.replace(/_/g, " ")} (${r.router}) · ${(r.citations || []).map(x => x.clause ? "cl. " + x.clause : x.page != null ? "p." + x.page : "").filter(Boolean).join(", ")}`))); } catch (e) { chatlog.append(h("div", { class: "msg a flag" }, e.message)); } chatlog.scrollTop = 1e9; };
+  const ask = async () => { const text = q.value.trim(); if (!text) return; q.value = ""; chatlog.append(h("div", { class: "msg q" }, text)); try { const r = await api(`/api/claims/${encodeURIComponent(id)}/chat`, { method: "POST", body: JSON.stringify({ question: text }) }); chatlog.append(h("div", { class: "msg a" }, r.answer, h("div", { class: "hint" }, `understood as: ${r.intent.replace(/_/g, " ")} · answered by ${r.detail && r.detail.mode === "llm" ? "the AI model from this claim's pages, checked" : r.intent === "doc_qa" ? "word search" : "the stored record and rules"} · ${(r.citations || []).map(x => x.clause ? "cl. " + x.clause : x.page != null ? "p." + x.page : "").filter(Boolean).join(", ")}`))); } catch (e) { chatlog.append(h("div", { class: "msg a flag" }, e.message)); } chatlog.scrollTop = 1e9; };
   q.addEventListener("keydown", e => e.key === "Enter" && ask());
+  const examples = h("div", { class: "achips", style: "padding:0 0 10px" }, ["Why this decision?", "What is the bill gap?", "Any fraud signals?", "What if the room was 4000 per day?", "What does the policy say about waiting periods?", "Show the prescriptions", "Summarise this claim"]
+    .map(x => h("button", { class: "achip", onclick: () => { q.value = x; ask(); } }, x)));
   const oc = res.outcome || { label: (res.payable_amount <= 0 ? "reject" : res.payable_amount >= (res.fields.total_billed || 0) ? "full" : "partial"), billed: res.fields.total_billed || 0, payable: res.payable_amount, deducted: (res.fields.total_billed || 0) - res.payable_amount, held: res.decision === "query", hold_reasons: [] };
   const byClause = {}; res.ledger.forEach(l => { const cut = l.billed - l.payable; if (cut > 0.005) (l.clauses.length ? l.clauses : ["-"]).forEach(cl => { const e = byClause[cl] = byClause[cl] || { cut: 0, lines: [] }; e.cut += cut / (l.clauses.length || 1); e.lines.push(l); }); });
   const tile = (l, v, cls) => h("div", { class: "tile " + (cls || "") }, h("div", { class: "v" }, v), h("div", { class: "l" }, l));
@@ -257,7 +279,7 @@ function drawClaim(v, id, c) {
     h("details", { class: "jt-sec" }, h("summary", {}, "Calculation as data"), jsonTree({ outcome: oc, ledger: res.ledger, citations: res.citations, trace: res.trace }, { open: 0 })));
   const panels = { "Policy calculation": calcPanel,
     Fields: h("div", { class: "card" }, h("div", { class: "kv" }, fieldRows)), Signals: h("div", {}, flags),
-    Audit: h("div", { class: "card" }, audit), Copilot: h("div", { class: "card" }, chatlog, h("div", { class: "row" }, q, h("button", { onclick: ask }, "Ask")), h("p", { class: "hint" }, "Answers are grounded in this claim only. What-if re-runs the rules engine; no model computes a number.")) };
+    Audit: h("div", { class: "card" }, audit), Copilot: h("div", { class: "card" }, chatlog, examples, h("div", { class: "row" }, q, h("button", { onclick: ask }, "Ask")), h("p", { class: "hint" }, "Answers are grounded in this claim only. What-if re-runs the rules engine; no model computes a number.")) };
   Object.assign(panels, extraPanels(id, show));
   const tabs = h("div", { class: "tabs" }), body = h("div");
   const pick = name => { tabs.replaceChildren(...Object.keys(panels).map(n => h("button", { class: n === name ? "on" : "", onclick: () => pick(n) }, n === "Signals" ? `Signals (${res.flags.length})` : n))); body.replaceChildren(panels[name]); };

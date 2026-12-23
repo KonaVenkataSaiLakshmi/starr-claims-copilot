@@ -97,7 +97,7 @@ def test_full_conversation_text_photo_pdf_and_word(client, tmp_path):
         time.sleep(1)
     assert j["claim_status"] == "ready"
     text = " ".join(j["messages"])
-    assert "What I found" in text and "differences between what you typed" in text and "patient name" in text
+    assert text == f"Claim {cid}: with a claims officer for review." and j["claims"] == [{"claim_id": cid, "state": "in_review", "automatic": False}]
     assert not re.search(r"(?i)fraud|duplicate|tamper|suspicious|approve|payable|reject", text)   # the claimant is never told the recommendation or flags
 
     status = _say(client, sid, "status")
@@ -131,7 +131,7 @@ def test_bad_input_is_refused_politely(client, tmp_path):
 
 def test_chat_page_is_served(client):
     r = client.get("/chat")
-    assert r.status_code == 200 and "Claim assistant" in r.text
+    assert r.status_code == 200 and "Claimant chatbot" in r.text and "Officer chatbot" in r.text
 
 
 # ------------------------------------------------------------------ slot filling (answers to the bot's questions)

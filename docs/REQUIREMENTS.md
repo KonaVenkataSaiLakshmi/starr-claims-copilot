@@ -17,7 +17,7 @@ the evidence below disappears or drops under its bar. Numbers are from this repo
 
 ## Grounding rules (no hallucination)
 1. Money, decisions and fraud flags come from deterministic code. A model may only explain, and its quotes are checked against the clause text.
-2. Every value shown to a person is either read from a document (with its page and OCR confidence) or typed by the claimant (labelled "declared"). The claimant chatbot and the officer assistant build every sentence from validated data; neither free-generates text.
+2. Every value shown to a person is either read from a document (with its page and OCR confidence) or typed by the claimant (labelled "declared"). The claimant chatbot and the officer chatbot build every sentence from validated data; neither free-generates text.
 3. Text in a document that tries to instruct the software is removed before the model sees it, logged and shown to an officer, and the claim is not decided automatically (`app/injection.py`, `test_injection.py`).
 4. Unknown stays unknown: an unread field says "not found", an ambiguous name asks "which one?", a low-confidence page says so and goes to an officer.
 
@@ -25,5 +25,5 @@ the evidence below disappears or drops under its bar. Numbers are from this repo
 | Bonus | Status |
 |---|---|
 | Handwritten Hindi | **Partial.** Printed Devanagari is read and mapped to the same fields (labels, digits, diagnoses, transliterated names), never fast-tracked. Handwritten Hindi is not reliably readable with the local OCR; no claim is made. Verified only on synthetic pages: the pack contains no Hindi. |
-| Officer chat grounded on one claim | Done (`/api/claims/{id}/chat`, plus the cross-claim **assistant** with skills). |
+| Officer chat grounded on one claim | Done (`/api/claims/{id}/chat`, plus the cross-claim **officer chatbot** with skills). |
 | Docker Compose on-prem | Done. Run with PostgreSQL, MinIO, a real Kafka broker and an HTTP load test (`docs/TESTING.md`). |

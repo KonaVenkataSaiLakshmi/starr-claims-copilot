@@ -28,6 +28,7 @@ from pydantic import BaseModel, Field
 
 from .config import ROOT, Settings, get_settings
 from .assistant import Assistant
+from .assistant import Reply as AssistantReply
 from .outcome import label as outcome_label
 from . import agents, needs
 from .db import Repo
@@ -36,7 +37,7 @@ from .rules import AUTO_OFFICER
 from .report import build_report, render_html
 from .storage import BlobNotFound, get_json_gz
 from .pipeline import Context, Worker, build_context
-from .schemas import EvalStatus, IntakeReply
+from .schemas import CopilotReply, EvalStatus, IntakeReply, TicketClose, TicketList, TicketOut
 from .pages import PageGone, page_jpeg
 from .storage import ingest_original, materialize
 from .soap import CoreError, core_differences, push_decision, reconcile_pending
@@ -623,7 +624,7 @@ def create_app(settings: Settings | None = None, ctx: Context | None = None, sta
         return reconcile_pending(c.repo, c.core)
 
     # ------------------------------------------------------------------------ copilot chat
-    @app.post("/api/claims/{claim_id}/chat")
+    @app.post("/api/claims/{claim_id}/chat", response_model=CopilotReply, response_model_exclude_unset=True)
     def chat(claim_id: str, body: ChatIn, who: str = Depends(officer)):
         c = C()
         if c.copilot_graph is None:
@@ -744,7 +745,7 @@ def create_app(settings: Settings | None = None, ctx: Context | None = None, sta
             holder["assistant"] = Assistant(C(), st.skills_dir)
         return holder["assistant"]
 
-    @app.post("/api/assistant")
+    @app.post("/api/assistant", response_model=AssistantReply)
     def assistant_ask(body: AskIn, who: str = Depends(reader)):
         try:
             return _assistant().ask(body.session_id, who, body.text)
@@ -776,6 +777,23 @@ def create_app(settings: Settings | None = None, ctx: Context | None = None, sta
         from . import skills as _sk
         _assistant()
         return [{"name": k.name, "description": k.description, "scope": k.scope} for k in sorted(_sk.REGISTRY.values(), key=lambda x: x.name)]
+
+    # ------------------------------------------------------------------------- support tickets (raised in the claimant chatbot)
+    @app.get("/api/tickets", response_model=TicketList)
+    def tickets(status: str | None = None, limit: int = 100, who: str = Depends(reader)):
+        if status not in (None, "open", "closed"):
+            raise HTTPException(422, "status is open or closed")
+        repo = C().repo
+        return {"open": repo.tickets_open(), "rows": repo.tickets(status, max(1, min(limit, 500)))}
+
+    @app.post("/api/tickets/{ticket_id}/close", response_model=TicketOut)
+    def ticket_close(ticket_id: str, body: TicketClose, who: str = Depends(officer)):
+        """Answer a ticket and close it. The claimant sees the answer when they check the claim's status."""
+        t = C().repo.ticket_close(ticket_id, who, body.answer)
+        if t is None:
+            raise HTTPException(404, "no open ticket with this number")
+        C().repo.audit(t["claim_id"], who, "ticket.closed", {"ticket": ticket_id})
+        return t
 
     # ------------------------------------------------------------------------- claimant intake chatbot
     buckets: dict[str, list[float]] = {}

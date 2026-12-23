@@ -62,7 +62,7 @@ A pilot with 5 officers over four weeks, one step of trust at a time. The copilo
 |---|---|---|---|
 | An amount is misread | Lines must add up to the printed total; re-read, then an officer | mismatch flags rise | Claims operations |
 | Officers click through | Seeded wrong recommendations each week; a query needs a note | overrides near zero, very fast confirmations | Claims head |
-| A fair claim is rejected automatically | Clause review must confirm the clause; all re-checked in the pilot; claimants can ask for a person | appeals | Compliance |
+| A fair claim is rejected automatically | Clause review must confirm the clause; all re-checked in the pilot; claimants can ask for a person with a support ticket | appeals | Compliance |
 | Core down, slow, or different from its document | Outbox, retries with the same request number, read back | pending outbox grows | IT |
 | Language model down, limited or wrong | It never sets an amount; quotes are checked word for word; without it a person decides | reviews waiting for the model rise | IT |
 | Mid-week scope change | Rules are dated files; gold set replayed; changelog | gold score drops | Product team |

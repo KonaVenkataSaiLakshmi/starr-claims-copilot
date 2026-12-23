@@ -17,7 +17,7 @@ from decimal import Decimal
 from enum import Enum
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 POLICY_RE = re.compile(r"^[A-Z]{3}\d{7}$")                       # e.g. STH2400074
 CLAIM_ID_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
@@ -151,6 +151,8 @@ class IntakeState(BaseModel):
     updated: float
     submitted_at: float | None = None
     last_reported: str | None = None   # last claim status the bot told the claimant about
+    verified: list[str] = Field(default_factory=list, max_length=10)   # filed claims this person has shown to be theirs
+    ticket_for: str | None = None      # the claim a support ticket is being written for; the next message is the request
 
 
 class Chip(BaseModel):
@@ -164,7 +166,75 @@ class Checklist(BaseModel):
     detail: str = ""
 
 
+# ------------------------------------------------------------------ what a claimant may see of a claim: its status, nothing else
+ClaimState = Literal["received", "reading", "in_review", "approved", "approved_in_part", "not_payable", "returned_with_questions"]
+STATE_TEXT: dict[str, str] = {
+    "received": "received, waiting to be read", "reading": "documents are being read", "in_review": "with a claims officer for review",
+    "approved": "decided: approved", "approved_in_part": "decided: approved in part", "not_payable": "decided: not payable",
+    "returned_with_questions": "returned with questions"}
+
+
+class ClaimStatusOut(BaseModel):
+    """No amount, date, reason, signal or recommendation can be added by accident: any other field is refused."""
+    model_config = ConfigDict(extra="forbid")
+    claim_id: str
+    state: ClaimState
+    automatic: bool = False                                          # decided by the officer agent, not by a person
+
+    @property
+    def text(self) -> str:
+        return f"Claim {self.claim_id}: {STATE_TEXT[self.state]}."
+
+
+# ------------------------------------------------------------------ support tickets
+Expectation = Annotated[str, StringConstraints(strip_whitespace=True, min_length=10, max_length=1000)]
+
+
+class TicketIn(BaseModel):
+    """A claimant's request to the support team: which claim, and what they expect."""
+    model_config = ConfigDict(extra="forbid")
+    claim_id: Annotated[str, StringConstraints(pattern=CLAIM_ID_RE.pattern)]
+    expectation: Expectation
+
+
+class TicketClose(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    answer: Expectation                                              # shown to the claimant in their chat
+
+
+class TicketRef(BaseModel):
+    """What the claimant sees of a ticket."""
+    model_config = ConfigDict(extra="forbid")
+    ticket_id: str
+    claim_id: str
+    status: Literal["open", "closed"]
+    answer: str | None = None
+
+
+class TicketOut(TicketRef):
+    """What the support team sees."""
+    policy_number: str | None = None
+    patient: str | None = None
+    expectation: str
+    created: float
+    updated: float
+    closed_by: str | None = None
+    closed_at: float | None = None
+
+
+class TicketList(BaseModel):
+    open: int = Field(ge=0)
+    rows: list[TicketOut]
+
+
+class Progress(BaseModel):
+    step: str = "queued"
+    done: int = 0
+    total: int = 0
+
+
 class IntakeReply(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     session_id: str
     claim_id: str
     stage: Stage
@@ -174,7 +244,33 @@ class IntakeReply(BaseModel):
     declared: Declared
     docs: list[StoredDoc] = Field(default_factory=list)
     claim_status: Status | None = None
-    progress: dict | None = None
+    progress: Progress | None = None
+    claims: list[ClaimStatusOut] = Field(default_factory=list)       # the filed claims this answer is about
+    ticket: TicketRef | None = None                                  # the ticket just raised
+
+
+class Citation(BaseModel):
+    """Where a fact comes from: a page of the claim or a clause of its policy. What else is known (text, position) rides along."""
+    model_config = ConfigDict(extra="allow")
+    page: int | None = None
+    clause: str | None = None
+
+    @model_validator(mode="after")
+    def _names_a_source(self):
+        if self.page is None and self.clause is None:
+            raise ValueError("a citation names a page or a clause")
+        return self
+
+
+class CopilotReply(BaseModel):
+    """An answer about one claim in the workbench's Copilot tab."""
+    model_config = ConfigDict(extra="forbid")
+    answer: str = Field(min_length=1)
+    intent: str
+    router: str
+    citations: list[Citation] = Field(default_factory=list)
+    cost_inr: float = Field(ge=0)
+    detail: dict = Field(default_factory=dict)
 
 
 class TextIn(BaseModel):

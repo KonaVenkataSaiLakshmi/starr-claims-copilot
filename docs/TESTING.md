@@ -14,7 +14,7 @@ python evals/reject.py --pack <claims pack>             # rejections and the lim
 python scripts/bench_db.py --claims 200000 --audit 400000   # DB scale (needs DATABASE_URL, PostgreSQL)
 ```
 
-## Automated tests (339)
+## Automated tests (352)
 
 | File | What it proves |
 |---|---|
@@ -23,7 +23,8 @@ python scripts/bench_db.py --claims 200000 --audit 400000   # DB scale (needs DA
 | `test_gold.py` | the pipeline stays 20/20 on the labelled claims |
 | `test_llm.py`, `test_agents_and_grounding.py` | invented numbers, names, quotes and pages are dropped; "I don't know" instead of a guess; provider errors |
 | `test_injection.py` | instructions in documents and chat are found, removed and never acted on; ordinary wording is left alone; both chats find claims by name, policy number and claim id |
-| `test_assistant_and_report.py`, `test_intake.py` | officer assistant, claimant chat, prescriptions, reports |
+| `test_assistant_and_report.py`, `test_intake.py` | officer chatbot, claimant chatbot, prescriptions, reports |
+| `test_tickets.py` | the claimant sees only the status; tickets carry the claim id and the request; no ticket for someone else's claim |
 | `test_scale.py` | each job leased once under concurrency, retries, audit chain, duplicate lookups, retention |
 | `test_soap.py` | sessions, retries, sent once only, reconcile |
 | `test_serverless.py`, `test_uploads_and_office.py` | Azure reading, database file store, claims that start by themselves, large and Office files |

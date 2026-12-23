@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import secrets
 import sqlite3
 import threading
 import time
@@ -100,9 +101,14 @@ _V6 = ["CREATE INDEX IF NOT EXISTS claims_policy ON claims(policy_number, receiv
 _V7 = ["CREATE TABLE IF NOT EXISTS blobs(key TEXT PRIMARY KEY, data %BYTES%, content_type TEXT, size INTEGER, created DOUBLE PRECISION)"]
 _V8 = ["ALTER TABLE claims ADD COLUMN review_due DOUBLE PRECISION",               # when to run an unfinished clause review again; NULL = nothing to do
        "CREATE INDEX IF NOT EXISTS claims_review_due ON claims(review_due) WHERE review_due IS NOT NULL"]
+_V9 = ["""CREATE TABLE IF NOT EXISTS tickets(ticket_id TEXT PRIMARY KEY, claim_id TEXT NOT NULL, policy_number TEXT, patient TEXT,
+         expectation TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open', answer TEXT, created DOUBLE PRECISION, updated DOUBLE PRECISION,
+         closed_by TEXT, closed_at DOUBLE PRECISION)""",
+       "CREATE UNIQUE INDEX IF NOT EXISTS tickets_one_open ON tickets(claim_id) WHERE status='open'",          # a claim has at most one open ticket
+       "CREATE INDEX IF NOT EXISTS tickets_status ON tickets(status, created)"]
 MIGRATIONS: list[tuple[int, str]] = [(1, "base schema"), (2, "intake sessions + relay cursor"), (3, "patient lookup index"),
                                      (4, "prescription knowledge base"), (5, "per-page text table"), (6, "policy lookup index"), (7, "database blob store"),
-                                     (8, "clause reviews to finish")]
+                                     (8, "clause reviews to finish"), (9, "support tickets")]
 
 
 class _Tx:
@@ -209,7 +215,7 @@ class Repo:
                 if version in have:
                     continue
                 ddls = {1: _TABLES + [_AUDIT["pg" if self.pg else "sqlite"]] + _INDEXES,
-                        2: _V2, 3: _V3, 4: _V4, 5: _V5, 6: _V6, 8: _V8, 7: [d.replace("%BYTES%", "BYTEA" if self.pg else "BLOB") for d in _V7]}[version]
+                        2: _V2, 3: _V3, 4: _V4, 5: _V5, 6: _V6, 8: _V8, 9: _V9, 7: [d.replace("%BYTES%", "BYTEA" if self.pg else "BLOB") for d in _V7]}[version]
                 for ddl in ddls:
                     t.x(ddl)
                 t.x("INSERT INTO schema_version VALUES(?,?,?)", (version, name, time.time()))
@@ -632,6 +638,37 @@ class Repo:
         self._x("INSERT INTO audit_checkpoints VALUES(?,?,?) ON CONFLICT DO NOTHING", (last[0]["seq"], last[0]["hash"], time.time()))
         return {"seq": last[0]["seq"], "hash": last[0]["hash"]}
 
+    # ------------------------------------------------------------------ support tickets
+    def ticket_raise(self, claim_id: str, expectation: str) -> dict:
+        """Open a ticket for a claim. While one is open, a further request is added to it instead of opening a second."""
+        now = time.time()
+        c = self.get_claim(claim_id) or {}
+        tid = f"TKT-{time.strftime('%Y%m%d')}-{secrets.token_hex(3).upper()}"
+        t = self._q("""INSERT INTO tickets(ticket_id, claim_id, policy_number, patient, expectation, status, created, updated) VALUES(?,?,?,?,?,'open',?,?)
+                       ON CONFLICT(claim_id) WHERE status='open' DO UPDATE SET updated=excluded.updated,
+                         expectation=substr(tickets.expectation || ? || excluded.expectation, 1, 6000) RETURNING *""",
+                    (tid, claim_id, c.get("policy_number"), c.get("patient"), expectation, now, now, "\n\n"))[0]
+        return t | {"added": t["ticket_id"] != tid}
+
+    def tickets(self, status: str | None = None, limit: int = 100) -> list[dict]:
+        """Open tickets first, oldest first: the longest wait is answered next."""
+        where, args = ("WHERE status=?", (status,)) if status else ("", ())
+        return self._q(f"SELECT * FROM tickets {where} ORDER BY CASE status WHEN 'open' THEN 0 ELSE 1 END, "
+                       "CASE status WHEN 'open' THEN created ELSE -closed_at END LIMIT ?", (*args, limit))
+
+    def tickets_open(self) -> int:
+        return int(self._q("SELECT COUNT(*) AS n FROM tickets WHERE status='open'")[0]["n"])
+
+    def ticket_latest(self, claim_id: str) -> dict | None:
+        r = self._q("SELECT * FROM tickets WHERE claim_id=? ORDER BY created DESC LIMIT 1", (claim_id,))
+        return r[0] if r else None
+
+    def ticket_close(self, ticket_id: str, who: str, answer: str) -> dict | None:
+        now = time.time()
+        r = self._q("UPDATE tickets SET status='closed', answer=?, closed_by=?, closed_at=?, updated=? WHERE ticket_id=? AND status='open' RETURNING *",
+                    (answer, who, now, now, ticket_id))
+        return r[0] if r else None
+
     # ------------------------------------------------------------------ control tower (live operational view)
     def live(self, now: float | None = None, sla_h: float = 4.0) -> dict:
         """Everything the control-tower page draws, from a handful of indexed, windowed queries (cheap at 1M+ rows)."""
@@ -737,7 +774,7 @@ class Repo:
                        "WHERE policy_number=? ORDER BY received_at DESC LIMIT ?", (policy.upper(), limit))
 
     def find_by_patient_policy(self, name: str, policy: str) -> list[dict]:
-        return self._q("SELECT claim_id, patient, status, decision, final_decision, final_payable, lane, received_at, billed, progress, result FROM claims "
+        return self._q("SELECT claim_id, patient, status, final_decision, officer FROM claims "
                        "WHERE policy_number=? AND lower(patient)=? ORDER BY received_at DESC LIMIT 5", (policy.upper(), " ".join(name.lower().split())))
 
     def patient_names(self, limit: int = 20000) -> list[str]:

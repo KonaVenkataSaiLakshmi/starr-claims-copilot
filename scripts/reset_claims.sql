@@ -15,6 +15,6 @@ BEGIN
   IF odd IS NOT NULL THEN RAISE EXCEPTION 'nothing deleted: decided or on legal hold: %', odd; END IF;
 END $$;
 TRUNCATE claims, pages, claim_files, bills, bill_pages, claim_flags, claim_deductions, outbox, stats_daily, audit_checkpoints, audit,
-  intake_sessions, relay_cursor, kb_prescriptions, kb_pages, blobs RESTART IDENTITY;
+  intake_sessions, relay_cursor, kb_prescriptions, kb_pages, blobs, tickets RESTART IDENTITY;
 COMMIT;
 \echo cleared

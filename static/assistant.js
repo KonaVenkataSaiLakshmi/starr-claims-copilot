@@ -1,17 +1,17 @@
 "use strict";
-// Officer assistant drawer: skills-based, scoped to the patient/claim you name, remembers the focus for follow-ups.
+// Officer chatbot drawer: skills-based, scoped to the patient/claim you name, remembers the focus for follow-ups.
 (function () {
   let sid = sessionStorage.getItem("asst_sid"), open = false;
-  const log = h("div", { class: "alog" }), input = h("input", { placeholder: "e.g. “show lalitha's reports”, then “and her fraud flags?”", "aria-label": "Ask the assistant" });
+  const log = h("div", { class: "alog" }), input = h("input", { placeholder: "e.g. “show lalitha's reports”, then “and her fraud flags?”", "aria-label": "Ask the officer chatbot" });
   const focus = h("div", { class: "afocus" }), note = h("div", { class: "hint anote" });
   const chips = h("div", { class: "achips" });
   const past = Chats.panel({ kinds: ["assistant"], isCurrent: c => c.id === sid, onNew: () => { fresh(); past.el.parentNode.hidden = true; input.focus(); }, onOpen: c => openChat(c.id),
     onDelete: async c => { await api(`/api/assistant/${c.id}?forget=true`, { method: "DELETE" }); if (c.id === sid) fresh(); } });
   const pastBox = h("div", { class: "apast", hidden: true }, past.el);
   const drawer = h("aside", { class: "adrawer", hidden: true },
-    h("div", { class: "ahead" }, h("b", {}, "Assistant"), h("span", { class: "spacer" }), h("button", { title: "Earlier chats", onclick: () => { pastBox.hidden = !pastBox.hidden; past.refresh(); } }, "History"), h("button", { title: "Start a new chat; this one stays in History", onclick: () => { fresh(); pastBox.hidden = true; input.focus(); } }, "New"), h("button", { onclick: toggle, "aria-label": "Close" }, "×")),
+    h("div", { class: "ahead" }, h("b", {}, "Officer chatbot"), h("span", { class: "spacer" }), h("button", { title: "Earlier chats", onclick: () => { pastBox.hidden = !pastBox.hidden; past.refresh(); } }, "History"), h("button", { title: "Start a new chat; this one stays in History", onclick: () => { fresh(); pastBox.hidden = true; input.focus(); } }, "New"), h("button", { onclick: toggle, "aria-label": "Close" }, "×")),
     pastBox, focus, log, chips, note, h("div", { class: "arow" }, input, h("button", { class: "primary", onclick: () => ask() }, "Ask")));
-  const fab = h("button", { class: "afab primary", onclick: toggle }, "Assistant");
+  const fab = h("button", { class: "afab primary", onclick: toggle }, "Officer chatbot");
   document.body.append(drawer, fab);
   function toggle() { open = !open; drawer.hidden = !open; if (open) { input.focus(); if (!log.children.length) sid ? openChat(sid) : hello(); } }
   function hello() { say("a", "Name a patient or a claim id, then ask for their report, calculation, fraud flags, audit, confidence or receipts. Type “help” for everything I can do. I only open the claim you name."); }

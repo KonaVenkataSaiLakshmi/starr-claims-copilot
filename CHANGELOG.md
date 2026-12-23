@@ -1,5 +1,12 @@
 # Changelog
 
+## Two chatbots, and support tickets (23 Dec)
+- **Claimant chatbot** shares only the status of a claim. Amounts, dates, reasons and what was read from the documents are no longer shown there. The reply is a Pydantic model that refuses any extra field.
+- **Support tickets**: "Raise a support ticket" asks what the claimant expects and sends it with the claim id to the new **Support** tab. The answer typed there appears when the claimant next checks the claim.
+- **Officer chatbot** is the new name of the assistant that shows the full record.
+- **Copilot tab**: example questions to click; "bill gap?" is understood; each answer says whether the AI model, the stored record or a word search gave it.
+- Fixed: correct answers from the AI model were thrown away when it wrote its source as 【p.1】 or used special hyphens and spaces.
+
 ## Decisions explained, no review skipped, rejections measured (23 Dec)
 - **"Why is this rejected?"** and similar questions were not understood: the claim's Copilot tab searched the policy and said "I don't know", and the assistant once judged from the bill that a rejected claim could be paid. Both chats now answer from the recorded decision with its reason and clause, and the model may not give its own opinion on paying.
 - **No clause review is skipped.** When the model's free limit is reached the review waits, is finished automatically later, and until then the claim is not decided automatically. A review counts only when every clause was answered.

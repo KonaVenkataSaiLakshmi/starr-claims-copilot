@@ -18,7 +18,7 @@ Each entry: what we chose, why, and what it costs.
 The officer queue needs "open work by lane, oldest first", duplicate-bill lookups and transactional state changes: indexed queries a log cannot answer. So the database (leased queue with SKIP LOCKED) stays the source of truth. Kafka earns its place for fan-out (analytics, notifications, a lake) and for buffering bursts far beyond the database's write rate, so it is an optional sink fed from the audit log by a leased relay. Revisit if sustained intake exceeds what one Postgres primary absorbs (order of thousands of claims per second, ~100x the brief's load).
 
 ## 13. The claimant chatbot does not generate text
-A claims intake bot that sounds fluent but invents a date or a status is worse than a form. It is a state machine with templates; every value shown is either read from a document (with page and confidence) or typed by the claimant and labelled as such. Claimants are not shown fraud signals or the recommendation.
+A claims intake bot that sounds fluent but invents a date or a status is worse than a form. It is a state machine with templates; every value shown is either read from a document (with page and confidence) or typed by the claimant and labelled as such. About a filed claim it shares the status only; `ClaimStatusOut` refuses any other field, so nothing can leak by accident. Anything more goes to a person through a support ticket.
 
 ## 14. Assistant memory is scoped, not summarised
 Retrieval is by entity (index lookup), and only the named claim's evidence pack is loaded. Memory is the focus plus a few turns; skills are deterministic so nothing is replayed to a model. This keeps cost flat, avoids leaking other patients' data into an answer, and lets new capabilities ship as one file.

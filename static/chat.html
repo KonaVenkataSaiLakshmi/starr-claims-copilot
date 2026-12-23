@@ -55,8 +55,8 @@ aside h3{margin:0 0 10px;font-size:14px;text-transform:uppercase;letter-spacing:
 </style>
 </head>
 <body>
-<header><button type="button" id="pastBtn">Chats</button><b>Starr Health</b><small id="modeTxt">Claim assistant</small>
-  <label id="offBox" hidden style="margin-left:18px;font-size:13px;cursor:pointer"><input type="checkbox" id="offMode"> Officer mode: look up any claim by patient name, policy number or claim id</label>
+<header><button type="button" id="pastBtn">Chats</button><b>Starr Health</b><small id="modeTxt">Claimant chatbot</small>
+  <label id="offBox" hidden style="margin-left:18px;font-size:13px;cursor:pointer"><input type="checkbox" id="offMode"> Officer chatbot: look up any claim by patient name, policy number or claim id</label>
   <a href="/">Officer workbench</a></header>
 <main>
   <nav class="past" id="past" aria-label="Earlier chats"></nav>
@@ -117,7 +117,7 @@ async function open_(){const r=await fetch('/api/intake/start',{method:'POST'});
 // ---- earlier chats: claims filed here and, in officer mode, assistant chats
 const inOfficer=()=>$('#offMode').checked&&!!officerName;
 function clearLog(){clearInterval(poll);poll=null;$('#log').innerHTML='';$('#chips').innerHTML='';$('#ck').innerHTML='';$('#ref').textContent='';$('#prog').hidden=true;shownDocs.clear();staged=[];stageUi()}
-function setMode(on){$('#offMode').checked=on;localStorage.setItem('starr_chat_officer',on?'1':'0');$('#modeTxt').textContent=on?'Officer assistant':'Claim assistant'}
+function setMode(on){$('#offMode').checked=on;localStorage.setItem('starr_chat_officer',on?'1':'0');$('#modeTxt').textContent=on?'Officer chatbot':'Claimant chatbot'}
 function gone(kind,id){Chats.drop(kind,id);past.refresh();add('bot','That chat has expired or was deleted.')}
 // Send waits until the chat being opened is ready; what was typed stays in the box.
 async function hold(job){if(busy)return;busy=true;$('#go').disabled=true;try{await job()}catch(e){add('bot','I could not reach the server. Check your connection and try again.')}finally{busy=false;$('#go').disabled=false}}
@@ -140,12 +140,12 @@ async function deleteChat(c){
   if(j.kept_with_claim)alert(`Removed from this list. The messages stay with claim ${j.kept_with_claim}, because they are part of its record.`);
   if(c.id===(c.kind==='claim'?sid:asid)){if(c.kind==='claim'){sid=null;localStorage.removeItem('starr_sid')}else{asid=null;localStorage.removeItem('starr_asst')}if((c.kind==='claim')!==inOfficer()){clearLog();inOfficer()?add('bot',OFFICER_HELLO):await start()}}
 }
-const OFFICER_HELLO='Officer mode: type a patient name, policy number or claim id (for example “Lalitha Bhatt” or “CLM031”), then ask for status, prescription, receipts, fraud flags, calculation or audit.';
+const OFFICER_HELLO='Officer chatbot: type a patient name, policy number or claim id (for example “Lalitha Bhatt” or “CLM031”), then ask for status, prescription, receipts, fraud flags, calculation or audit.';
 const officerName=(localStorage.getItem('officer')||'').trim();
 if(officerName){$('#offBox').hidden=false;$('#offMode').checked=localStorage.getItem('starr_chat_officer')==='1'}
 let choseClaimant=false;
 $('#offMode').onchange=async e=>{const on=e.target.checked;choseClaimant=!on;setMode(on);clearLog();if(on){asid?await openChat({kind:'assistant',id:asid}):add('bot',OFFICER_HELLO)}else await hold(start);past.refresh()};
-if(localStorage.getItem('starr_chat_officer')==='1'&&officerName)$('#modeTxt').textContent='Officer assistant';
+if(localStorage.getItem('starr_chat_officer')==='1'&&officerName)$('#modeTxt').textContent='Officer chatbot';
 let asid=localStorage.getItem('starr_asst');
 const linkify=t=>esc(t).replace(/(\/api\/claims\/[^\s<)]+)/g,'<a href="$1" target="_blank" rel="noopener">$1</a>');
 async function officerAsk(text){
@@ -168,7 +168,7 @@ async function send(text){
   if(!text&&!files.length)return;
   if($('#offMode').checked&&officerName&&!files.length){return officerAsk(text)}
   if(officerName&&!files.length&&!choseClaimant&&!begun()&&LOOKUP.test(text)&&!/^(what|how|is|can|start|submit)\b/i.test(text)){
-    setMode(true);clearLog();add('bot',`You are signed in as ${officerName}, so I switched to officer mode to look this up. Untick the box above to file a claim instead.`);past.refresh();return officerAsk(text)}
+    setMode(true);clearLog();add('bot',`You are signed in as ${officerName}, so I switched to the officer chatbot to look this up. Untick the box above to file a claim instead.`);past.refresh();return officerAsk(text)}
   busy=true;$('#go').disabled=true;add('me',text,files.map(f=>f.name));$('#t').value='';staged=[];stageUi();
   const ty=document.createElement('div');ty.className='typing';ty.textContent=files.length?'Reading your documents…':'…';$('#log').appendChild(ty);
   const fd=new FormData();fd.append('text',text);

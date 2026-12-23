@@ -104,6 +104,34 @@ class AnthropicLLM:
 GROQ_URL, GROQ_MODEL = "https://api.groq.com/openai/v1", "openai/gpt-oss-120b"
 
 
+_TYPOGRAPHY = str.maketrans({"【": "[", "】": "]", "［": "[", "］": "]", **dict.fromkeys("\u2010\u2011\u2012\u2212", "-"), **dict.fromkeys("\u00a0\u2007\u2009\u202f", " "), "\u200b": None})
+
+
+def plain(text: str) -> str:
+    """gpt-oss likes 【p.1】, non-breaking hyphens and thin spaces. The checks on citations, numbers and quotes compare plain characters."""
+    return text.translate(_TYPOGRAPHY)
+
+
+_PART = re.compile(r"(?i)^(?:(p|pg|pages?|cl|clauses?)\b\.?\s*)?(\d+(?:\.\d+)*)(?:†.*)?$")
+
+
+def _cites(text: str) -> str:
+    """[page 1], [p. 1, 3], [p.1; clause 3.2], [Record] -> [p.1], [p.1][p.3], [p.1][cl. 3.2], [record]. Any other bracket is left as it is."""
+    def one(m: re.Match) -> str:
+        out, kind = [], ""
+        for part in re.split(r"\s*(?:[,;&]|\band\b)\s*", m[1].strip()):
+            if part.lower() in ("record", "claim record"):
+                out.append("[record]")
+                continue
+            hit = _PART.match(part)
+            kind = (hit[1] or kind).lower() if hit else ""
+            if not kind or (kind.startswith("p") and not hit[2].isdigit()):
+                return m[0]
+            out.append(f"[p.{hit[2]}]" if kind.startswith("p") else f"[cl. {hit[2]}]")
+        return "".join(out)
+    return re.sub(r"\[([^\[\]\n]{1,60})\]", one, text)
+
+
 class OpenAICompatLLM:
     """Chat Completions API: Groq, or any service with the same format (LLM_PROVIDER=openai + LLM_BASE_URL + LLM_MODEL).
     Sized for Groq's free tier (10 calls and 8,000 tokens a minute, 100 calls a day in Dec 2026): shorter prompts and replies,
@@ -139,7 +167,7 @@ class OpenAICompatLLM:
         u = d.get("usage") or {}
         usage = Usage(u.get("prompt_tokens", 0), u.get("completion_tokens", 0))
         choice = (d.get("choices") or [{}])[0]
-        text = (choice.get("message") or {}).get("content") or ""
+        text = plain((choice.get("message") or {}).get("content") or "")
         if choice.get("finish_reason") in ("length", "content_filter"):
             raise IncompleteReply(choice["finish_reason"], usage)
         if not text.strip():
@@ -393,6 +421,12 @@ def unknown_answer(pages: list[dict], usage: Usage) -> dict:
     return {"answer": text, "citations": [], "grounded": True, "mode": "unknown", "usage": usage}
 
 
+def _without_model(out: dict, why: str) -> dict:
+    """The officer is told when the answer is only a word search, and why."""
+    out["answer"] += f"\n({why}. This is a word search of the documents" + ("; please ask again in a minute.)" if "limit" in why or "did not answer" in why else ".)")
+    return out | {"note": why}
+
+
 NOT_FOUND = "NOT_FOUND"
 
 
@@ -433,7 +467,9 @@ def answer(llm: LLM, question: str, claim_ctx: dict) -> dict:
         text, usage = llm.complete(system, user, REPLY_TOKENS)
     except Exception as e:
         log.warning("officer chat: using the built-in answer, model call failed: %s", e)
-        return extractive_answer(question, pages, e.usage if isinstance(e, IncompleteReply) else Usage(), least)
+        why = "The AI model is at its free limit for the moment" if getattr(llm, "blocked_until", 0.0) > time.monotonic() else "The AI model did not answer"
+        return _without_model(extractive_answer(question, pages, e.usage if isinstance(e, IncompleteReply) else Usage(), least), why)
+    text = _cites(text)
     if NOT_FOUND in text:
         return unknown_answer(pages, usage)
     cited = sorted({int(n) for n in re.findall(r"\[p\.\s*(\d+)\]", text)})
@@ -442,7 +478,8 @@ def answer(llm: LLM, question: str, claim_ctx: dict) -> dict:
     wrong = unsupported(text, f"{ctx}\n{fields}") + [f"page {c}" for c in cited if c not in chosen] + [f"clause {c}" for c in by_clause if c not in clauses]
     if wrong or not (cited or by_clause or by_record):
         log.warning("officer chat: model answer dropped, %s", f"not in the documents: {wrong}" if wrong else "no source cited")
-        return extractive_answer(question, pages, usage, least)
+        return _without_model(extractive_answer(question, pages, usage, least),
+                              "The AI model's answer was not used, because it " + ("said something that is not in this claim" if wrong else "did not name its source"))
     return {"answer": text.replace("[record]", "[claim record]"), "citations": cited, "clauses": by_clause, "record": by_record, "grounded": True, "mode": "llm", "usage": usage}
 
 

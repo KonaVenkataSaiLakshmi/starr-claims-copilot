@@ -60,7 +60,7 @@ def test_incomplete_reply_is_raised_with_its_usage(name):
 def test_officer_gets_built_in_answers_and_cost_is_kept(name, monkeypatch):
     monkeypatch.setattr("app.llm.time.sleep", lambda s: None)
     out = answer(fake(BAD_REPLIES[name]), QUESTION, CLAIM)
-    assert out["answer"] == answer(NoLLM(), QUESTION, CLAIM)["answer"] and "R Mehta" in out["answer"]
+    assert out["answer"].startswith(answer(NoLLM(), QUESTION, CLAIM)["answer"]) and "did not answer" in out["answer"] and "R Mehta" in out["answer"]
     assert out["mode"] == "extractive" and out["usage"].output_tokens == 40
     (ex,), usage = explain_lines(fake(BAD_REPLIES[name]), [LINE], CLAUSES)
     assert ex["text"] == LINE["reason"] and not ex["assisted"] and usage.output_tokens == 120             # three tries, each one billed
@@ -84,7 +84,7 @@ def test_good_explanation_and_label_are_used():
 @pytest.mark.parametrize("question,intent", [
     ("why  this is rejected", "decision"), ("Why was it denied?", "decision"), ("reason for rejection", "decision"), ("who approved this", "decision"), ("can we pay this", "decision"),
     ("is this claim covered", "decision"), ("why was this partially approved", "decision"), ("what if the room was 4000 per day", "what_if"), ("Why is this flagged?", "fraud_why"),
-    ("why was room rent reduced", "explain_line"), ("what does clause 4.1 say", "policy"), ("is cataract covered", "policy"), ("summarise this claim", "claim_summary"),
+    ("bill gap?", "explain_line"), ("what is the difference between billed and paid", "explain_line"), ("why was room rent reduced", "explain_line"), ("what does clause 4.1 say", "policy"), ("is cataract covered", "policy"), ("summarise this claim", "claim_summary"),
     ("which medicines were prescribed", "prescriptions"), ("who is the treating doctor", "doc_qa"), ("hello there", "doc_qa")])
 def test_the_question_is_understood_without_a_model_call(question, intent):
     assert classify_intent(question)[0] == intent
@@ -202,6 +202,19 @@ def test_groq_request_and_answer():
     url, auth, body = llm.sent[0]
     assert url == "https://api.groq.com/openai/v1/chat/completions" and auth == "Bearer test-key"
     assert body["model"] == "openai/gpt-oss-120b" and body["reasoning_effort"] == "low" and body["max_completion_tokens"] <= 2500
+
+
+@pytest.mark.parametrize("reply,pages,shown", [
+    ("R\u202fMehta 【p.1】", [1], "R Mehta [p.1]"), ("R Mehta [page 1]", [1], "R Mehta [p.1]"), ("R Mehta 【p. 1†L2】", [1], "R Mehta [p.1]"), ("R Mehta [p.1; Record]", [1], "R Mehta [p.1][claim record]")])
+def test_the_ways_a_model_writes_a_citation_are_understood(reply, pages, shown):
+    out = answer(groq(said(reply)), QUESTION, {**CLAIM, "record": "Decided: approve."})
+    assert (out["mode"], out["citations"], out["answer"]) == ("llm", pages, shown)
+
+
+def test_the_officer_is_told_when_the_model_was_not_used():
+    assert "did not name its source" in answer(groq(said("R Mehta")), QUESTION, CLAIM)["answer"]
+    assert "not in this claim" in answer(groq(said("S Kapoor paid 999999 [p.1]")), QUESTION, CLAIM)["answer"]
+    assert "free limit" in answer(groq(status=429, headers={"retry-after": "30"}), QUESTION, CLAIM)["answer"]
 
 
 @pytest.mark.parametrize("reply", [said("The doc", "length"), said(None), said("", "content_filter"), {"choices": []}])

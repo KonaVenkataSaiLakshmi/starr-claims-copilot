@@ -1,5 +1,6 @@
 """Text in a document or chat that gives the software orders: found, kept away from the model, and never decided automatically."""
 import json
+import re
 from decimal import Decimal as D
 from pathlib import Path
 
@@ -128,8 +129,8 @@ def _ask(chats, *texts):
 def test_the_claimant_needs_the_policy_number_and_one_more(chats):
     for texts in (["Mohan Das STH2401665"], ["STH2401665", "Mohan Das"], ["CLM031 STH2401665"], ["STH2401665", "CLM031"], ["CLM031", "STH2401665"], ["status of CLM031, policy STH2401665"]):
         said = _ask(chats, *texts)
-        assert "CLM031" in said and "waiting for a claims officer" in said and "107,400" in said, texts
-        assert "duplicate" not in said and "query" not in said                # signals and the recommendation stay with the officer
+        assert "CLM031" in said and "with a claims officer for review" in said, texts
+        assert not re.search(r"duplicate|query|107,?400|2026-10|₹", said)                # signals and the recommendation stay with the officer
     both = _ask(chats, "Lalitha Bhatt STH2400222")
     assert "CLM032" in both and "CLM-20261223-2856C3" in both
 
