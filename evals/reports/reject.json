@@ -1,0 +1,220 @@
+{
+ "cases": 14,
+ "passed": 14,
+ "confusion": {
+  "reject": {
+   "reject": 8
+  },
+  "approve": {
+   "approve": 3
+  },
+  "partial": {
+   "partial": 3
+  }
+ },
+ "groups": {
+  "Illness on day 10 of cover": [
+   2,
+   2
+  ],
+  "Illness on day 29 of cover": [
+   2,
+   2
+  ],
+  "Illness on day 40: past the limit": [
+   2,
+   2
+  ],
+  "Accident on day 10: exempt": [
+   2,
+   2
+  ],
+  "Cataract after 12 months": [
+   1,
+   1
+  ],
+  "Cataract after 23 months": [
+   1,
+   1
+  ],
+  "Cataract after 25 months: past the limit": [
+   2,
+   2
+  ],
+  "Cosmetic treatment": [
+   2,
+   2
+  ]
+ },
+ "results": [
+  {
+   "claim_id": "CLM001",
+   "group": "Illness on day 10 of cover",
+   "days_of_cover": 10,
+   "clause": "3.1",
+   "expected": "reject",
+   "decision": "reject",
+   "expected_payable": 0,
+   "payable": 0,
+   "ok": true,
+   "reason": "Illness within 30 days of policy start (2026-11-11) (clause 3.1)"
+  },
+  {
+   "claim_id": "CLM006",
+   "group": "Illness on day 10 of cover",
+   "days_of_cover": 10,
+   "clause": "3.1",
+   "expected": "reject",
+   "decision": "reject",
+   "expected_payable": 0,
+   "payable": 0,
+   "ok": true,
+   "reason": "Illness within 30 days of policy start (2026-10-26) (clause 3.1)"
+  },
+  {
+   "claim_id": "CLM002",
+   "group": "Illness on day 29 of cover",
+   "days_of_cover": 29,
+   "clause": "3.1",
+   "expected": "reject",
+   "decision": "reject",
+   "expected_payable": 0,
+   "payable": 0,
+   "ok": true,
+   "reason": "Illness within 30 days of policy start (2026-09-03) (clause 3.1)"
+  },
+  {
+   "claim_id": "CLM004",
+   "group": "Illness on day 29 of cover",
+   "days_of_cover": 29,
+   "clause": "3.1",
+   "expected": "reject",
+   "decision": "reject",
+   "expected_payable": 0,
+   "payable": 0,
+   "ok": true,
+   "reason": "Illness within 30 days of policy start (2026-09-05) (clause 3.1)"
+  },
+  {
+   "claim_id": "CLM001",
+   "group": "Illness on day 40: past the limit",
+   "days_of_cover": 40,
+   "clause": null,
+   "expected": "approve",
+   "decision": "approve",
+   "expected_payable": 51300,
+   "payable": 51300,
+   "ok": true,
+   "reason": "Payable as per policy"
+  },
+  {
+   "claim_id": "CLM006",
+   "group": "Illness on day 40: past the limit",
+   "days_of_cover": 40,
+   "clause": null,
+   "expected": "approve",
+   "decision": "approve",
+   "expected_payable": 84400,
+   "payable": 84400,
+   "ok": true,
+   "reason": "Payable as per policy"
+  },
+  {
+   "claim_id": "CLM009",
+   "group": "Accident on day 10: exempt",
+   "days_of_cover": 10,
+   "clause": null,
+   "expected": "partial",
+   "decision": "partial",
+   "expected_payable": 100080,
+   "payable": 100080,
+   "ok": true,
+   "reason": "1 non-payable line(s) removed, INR 600.00; co-pay 20% applied after all other deductions"
+  },
+  {
+   "claim_id": "CLM017",
+   "group": "Accident on day 10: exempt",
+   "days_of_cover": 10,
+   "clause": null,
+   "expected": "approve",
+   "decision": "approve",
+   "expected_payable": 131400,
+   "payable": 131400,
+   "ok": true,
+   "reason": "Payable as per policy"
+  },
+  {
+   "claim_id": "CLM012",
+   "group": "Cataract after 12 months",
+   "days_of_cover": 365,
+   "clause": "3.2",
+   "expected": "reject",
+   "decision": "reject",
+   "expected_payable": 0,
+   "payable": 0,
+   "ok": true,
+   "reason": "Cataract is payable only after 24 months of continuous cover (policy started 2025-10-08) (clause 3.2)"
+  },
+  {
+   "claim_id": "CLM018",
+   "group": "Cataract after 23 months",
+   "days_of_cover": 700,
+   "clause": "3.2",
+   "expected": "reject",
+   "decision": "reject",
+   "expected_payable": 0,
+   "payable": 0,
+   "ok": true,
+   "reason": "Cataract is payable only after 24 months of continuous cover (policy started 2024-12-19) (clause 3.2)"
+  },
+  {
+   "claim_id": "CLM012",
+   "group": "Cataract after 25 months: past the limit",
+   "days_of_cover": 762,
+   "clause": null,
+   "expected": "partial",
+   "decision": "partial",
+   "expected_payable": 40000,
+   "payable": 40000,
+   "ok": true,
+   "reason": "1 non-payable line(s) removed, INR 1200.00; cataract sub-limit INR 40000 (per eye INR 40000 x 1); 106600.00 -> 40000"
+  },
+  {
+   "claim_id": "CLM018",
+   "group": "Cataract after 25 months: past the limit",
+   "days_of_cover": 762,
+   "clause": null,
+   "expected": "partial",
+   "decision": "partial",
+   "expected_payable": 24000,
+   "payable": 24000,
+   "ok": true,
+   "reason": "1 non-payable line(s) removed, INR 400.00; cataract sub-limit INR 30000 (per eye INR 30000 x 1); 109900.00 -> 30000; co-pay 20% applied after all other deductions"
+  },
+  {
+   "claim_id": "CLM007",
+   "group": "Cosmetic treatment",
+   "days_of_cover": null,
+   "clause": "5.2",
+   "expected": "reject",
+   "decision": "reject",
+   "expected_payable": 0,
+   "payable": 0,
+   "ok": true,
+   "reason": "Excluded treatment (cosmetic / self-inflicted) (clause 5.2)"
+  },
+  {
+   "claim_id": "CLM014",
+   "group": "Cosmetic treatment",
+   "days_of_cover": null,
+   "clause": "5.2",
+   "expected": "reject",
+   "decision": "reject",
+   "expected_payable": 0,
+   "payable": 0,
+   "ok": true,
+   "reason": "Excluded treatment (cosmetic / self-inflicted) (clause 5.2)"
+  }
+ ],
+ "rules_version": "2026-12-23.v3"
+}
