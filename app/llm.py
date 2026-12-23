@@ -6,7 +6,7 @@ Allowed jobs, each fenced:
   2. cross_check_policy  - independently re-reads clause text into the same schema the regex parser filled;
                            disagreements are surfaced at load time (a policy-parse regression detector).
   3. answer              - officer chat grounded on ONE claim's documents; every citation must be a page of
-                           that claim. Without a model it falls back to extractive retrieval (still grounded).
+                           that claim, one of its policy clauses or its stored record. Without a model it falls back to extractive retrieval (still grounded).
 Residency: point LLM_BASE_URL at an India-region endpoint (Bedrock Mumbai, Azure OpenAI Central India, or a
 self-hosted model). LLM_PROVIDER is anthropic, groq, openai (any OpenAI-compatible URL) or none. With LLM_PROVIDER=none nothing leaves the machine and the system still works end to end.
 """
@@ -184,24 +184,29 @@ def explain_lines(llm: LLM, lines: list[dict], clause_texts: dict[str, str]) -> 
 
 
 REVIEW_SECTIONS = ("3", "4", "5", "6")      # waiting periods, limits, exclusions, cost sharing: the clauses that can cut a payment
-RETRY_WAIT_S = 45.0                         # longest wait for a per-minute limit to clear before giving up on the review
+RETRY_WAIT_S = 100.0                        # longest wait inside one run; after that the review is finished later (app/pipeline.finish_review)
 LOCATE_CHARS = 6000                         # page text sent to find a missed field
 
 
 def _complete_with_retry(llm: LLM, system: str, user: str) -> tuple[str, Usage]:
-    """One more try after a short pause: a per-minute limit or a dropped connection should not cost a claim its review."""
-    try:
-        return llm.complete(system, user, REPLY_TOKENS)
-    except IncompleteReply:
-        raise
-    except Exception as e:
-        wait = getattr(llm, "blocked_until", 0.0) - time.monotonic()
-        limited = wait > 0
-        if wait > RETRY_WAIT_S or not (limited or isinstance(e, httpx.TransportError)):
-            raise
-        log.info("clause review: trying again in %.0f s after: %s", max(wait, 1), e)
-        time.sleep(max(wait, 1) + 0.2)
-        return llm.complete(system, user, REPLY_TOKENS)
+    """Wait for a per-minute limit to clear, and try again after a dropped connection, a server error or an unusable reply."""
+    left, spent, tries = RETRY_WAIT_S, Usage(), 0
+    while True:
+        try:
+            text, u = llm.complete(system, user, REPLY_TOKENS)
+            return text, Usage(spent.input_tokens + u.input_tokens, spent.output_tokens + u.output_tokens)
+        except Exception as e:
+            tries += 1
+            if isinstance(e, IncompleteReply):
+                spent = e.usage = Usage(spent.input_tokens + e.usage.input_tokens, spent.output_tokens + e.usage.output_tokens)
+            wait = getattr(llm, "blocked_until", 0.0) - time.monotonic()
+            limited, down = wait > 0, isinstance(e, httpx.TransportError) or isinstance(e, httpx.HTTPStatusError) and e.response.status_code >= 500
+            wait = wait + 0.2 if limited else 2.0 ** tries
+            if wait > left or not (limited or (down or isinstance(e, IncompleteReply)) and tries < 3):
+                raise
+            log.info("clause review: trying again in %.0f s after: %s", wait, e)
+            left -= wait
+            time.sleep(wait)
 
 
 def _said(value) -> str:
@@ -216,7 +221,8 @@ def review_claim(llm: LLM, lines: list[dict], clause_texts: dict[str, str], fact
 
     It is a second reader, not the calculator. A quote must be in the policy word for word and every number and name must be in
     the text it was given, or that part is dropped. Where it disagrees with the rules engine the review carries a note for the
-    officer; amounts and decisions never change. `compare` limits the clauses that are compared (None = all of them)."""
+    officer; amounts and decisions never change. Every clause must be answered: "done" means all of them, otherwise the status is
+    "unavailable" and the caller runs it again later. `compare` limits the clauses that are compared (None = all of them)."""
     out = [{"text": template_reason(ln), "quotes": [clause_texts[c] for c in ln["clauses"] if c in clause_texts][:2], "assisted": False}
            for ln in lines]
     todo = [n for n, ln in enumerate(lines) if ln["clauses"]]
@@ -251,22 +257,9 @@ def review_claim(llm: LLM, lines: list[dict], clause_texts: dict[str, str], fact
         if ln["clauses"])
     paid = ", ".join(f"{_said(ln['label'])} {ln['billed']}" for ln in lines if not ln["clauses"]) if judged else ""
     user += (f"\n\nBilled and paid in full: {paid}" if paid else "") + (f"\n\nLines:\n{bill}" if bill else "")
-    usage = Usage()
-    try:
-        text, usage = _complete_with_retry(llm, system, user)
-        reply = json.loads(re.search(r"\{[\s\S]*\}", text).group(0))
-        for item in reply.get("lines") or []:
-            n, said = item.get("n"), str(item.get("explanation") or "").strip()
-            if n in todo and said:
-                ln, src = lines[n], "\n".join(clause_texts.get(c, "") for c in lines[n]["clauses"])
-                known = f"{src}\n{ln['label']} {ln['reason']} {' '.join(ln['clauses'])} {ln['billed']} {ln['payable']} {round(float(ln['billed']) - float(ln['payable']), 2)}"
-                if wrong := unsupported(said, known):              # a number the rules engine never produced: keep the engine's words
-                    log.warning("line explanation dropped, not in the calculation: %s", wrong)
-                    review["dropped"] += 1
-                    continue
-                quotes = verified_quotes([str(q) for q in item.get("quotes") or []], src) if not judged else out[n]["quotes"]
-                out[n] = {"text": said[:600], "quotes": quotes, "assisted": True}
-        used = {c for ln in lines for c in ln["clauses"]}
+    used = {c for ln in lines for c in ln["clauses"]}
+
+    def _take_clauses(reply: dict) -> None:
         for item in reply.get("clauses") or []:
             c, applies, why = str(item.get("id") or ""), item.get("applies"), str(item.get("why") or "").strip()
             if c not in judged or applies not in (True, False, None) or any(x["clause"] == c for x in review["clauses"]):
@@ -283,12 +276,37 @@ def review_claim(llm: LLM, lines: list[dict], clause_texts: dict[str, str], fact
             if agrees is False:
                 review["notes"].append(f"The model reads clause {c} as " + ("cutting this claim, but the rules engine did not apply it"
                                        if applies else "not affecting this claim, but the rules engine applied it") + f". {why[:300]}")
-        if judged and not review["clauses"]:
-            review["status"] = "unavailable"
+
+    usage = Usage()
+    try:
+        text, usage = _complete_with_retry(llm, system, user)
+        reply = json.loads(re.search(r"\{[\s\S]*\}", text).group(0))
+        for item in reply.get("lines") or []:
+            n, said = item.get("n"), str(item.get("explanation") or "").strip()
+            if n in todo and said:
+                ln, src = lines[n], "\n".join(clause_texts.get(c, "") for c in lines[n]["clauses"])
+                known = f"{src}\n{ln['label']} {ln['reason']} {' '.join(ln['clauses'])} {ln['billed']} {ln['payable']} {round(float(ln['billed']) - float(ln['payable']), 2)}"
+                if wrong := unsupported(said, known):              # a number the rules engine never produced: keep the engine's words
+                    log.warning("line explanation dropped, not in the calculation: %s", wrong)
+                    review["dropped"] += 1
+                    continue
+                quotes = verified_quotes([str(q) for q in item.get("quotes") or []], src) if not judged else out[n]["quotes"]
+                out[n] = {"text": said[:600], "quotes": quotes, "assisted": True}
+        _take_clauses(reply)
+        if missing := [c for c in judged if all(x["clause"] != c for x in review["clauses"])]:      # left out, or could not be checked: ask again
+            text, more = _complete_with_retry(llm, system, f"{user}\n\nReply again, with an empty \"lines\" list and only these clauses: {', '.join(missing)}")
+            usage = Usage(usage.input_tokens + more.input_tokens, usage.output_tokens + more.output_tokens)
+            _take_clauses(json.loads(re.search(r"\{[\s\S]*\}", text).group(0)))
+            missing = [c for c in judged if all(x["clause"] != c for x in review["clauses"])]
+        if missing:
+            review.update(status="unavailable", missing=missing)
     except Exception as e:
-        usage = e.usage if isinstance(e, IncompleteReply) else usage
-        review.update(status="unavailable", clauses=[], notes=[])
+        if isinstance(e, IncompleteReply):
+            usage = Usage(usage.input_tokens + e.usage.input_tokens, usage.output_tokens + e.usage.output_tokens)
+        review["status"] = "unavailable"
         log.warning("clause review: using the engine's reasons, model call failed: %s", e)
+    if review["status"] == "unavailable":                          # all of the clauses or none: a part of a review is not one
+        review.update(clauses=[], notes=[])
     review["clauses"].sort(key=lambda x: [int(p) for p in x["clause"].split(".")])
     return out, review, usage
 
@@ -379,8 +397,8 @@ NOT_FOUND = "NOT_FOUND"
 
 
 def answer(llm: LLM, question: str, claim_ctx: dict) -> dict:
-    """claim_ctx: {"pages": [{"page": n, "type": str, "text": str}], "fields": {...}, "ledger": [...]}
-    The model's reply is used only if it cites a real page and every number and name in it is in the text it was given. Otherwise,
+    """claim_ctx: {"pages": [{"page": n, "type": str, "text": str}], "fields": {...}, "record": str, "clauses": {id: text}}
+    The model's reply is used only if it cites a real page, clause or the record, and every number and name in it is in the text it was given. Otherwise,
     and when there is no model or the call fails, the built-in answer is used, which quotes the documents or says it does not know."""
     pages, least = [{**p, "text": clean(p["text"] or "")} for p in claim_ctx["pages"]], claim_ctx.get("min_match", 0.5)
     if isinstance(llm, NoLLM):
@@ -396,12 +414,18 @@ def answer(llm: LLM, question: str, claim_ctx: dict) -> dict:
             chosen[p["page"]] = block
             room -= len(block)
     ctx = "\n\n".join(chosen[n] for n in sorted(chosen))
+    clauses = claim_ctx.get("clauses") or {}
+    if claim_ctx.get("record"):
+        ctx += "\n\n[record - what the system calculated and decided]\n" + clean(claim_ctx["record"])
+    ctx += "".join(f"\n\n[cl. {c}] {text}" for c, text in clauses.items())
     fields = json.dumps({k: _said(v) if isinstance(v, str) else v for k, v in claim_ctx.get("fields", {}).items()}, default=str)
     left_out = [str(p["page"]) for p in pages if p["page"] not in chosen]
     note = f"\n\n(Not shown for length: pages {', '.join(left_out)}. If the answer is not above, say it may be on those pages.)" if left_out else ""
     body, warn = fence(f"{ctx}{note}\n\nExtracted fields: {fields}")
-    system = ("Answer the claims officer's question using ONLY the claim documents below. Cite a page for every fact, like [p.2]. "
-              f"If the documents do not contain the answer, reply with exactly {NOT_FOUND} and nothing else. "
+    system = ("Answer the claims officer's question using ONLY the text below. Work out what they are asking, even when it is short or misspelt. "
+              "Cite the source of every fact: a page like [p.2], a policy clause like [cl. 3.2], or [record] for what was calculated or decided. "
+              "Whether the claim is paid, reduced or rejected, and why, comes only from the record: report it, never judge it yourself. "
+              f"If the text does not contain the answer, reply with exactly {NOT_FOUND} and nothing else. "
               "Copy amounts, dates and names as printed; never calculate, guess or use outside knowledge. "
               + warn)
     user = f"{body}\n\nQuestion: {question}"
@@ -413,11 +437,13 @@ def answer(llm: LLM, question: str, claim_ctx: dict) -> dict:
     if NOT_FOUND in text:
         return unknown_answer(pages, usage)
     cited = sorted({int(n) for n in re.findall(r"\[p\.\s*(\d+)\]", text)})
-    wrong = unsupported(text, f"{ctx}\n{fields}") + [f"page {c}" for c in cited if c not in chosen]
-    if wrong or not cited:
-        log.warning("officer chat: model answer dropped, %s", f"not in the documents: {wrong}" if wrong else "no page cited")
+    by_clause = sorted(set(re.findall(r"\[cl\.\s*(\d+(?:\.\d+)*)\]", text)))
+    by_record = bool(claim_ctx.get("record")) and "[record]" in text
+    wrong = unsupported(text, f"{ctx}\n{fields}") + [f"page {c}" for c in cited if c not in chosen] + [f"clause {c}" for c in by_clause if c not in clauses]
+    if wrong or not (cited or by_clause or by_record):
+        log.warning("officer chat: model answer dropped, %s", f"not in the documents: {wrong}" if wrong else "no source cited")
         return extractive_answer(question, pages, usage, least)
-    return {"answer": text, "citations": cited, "grounded": True, "mode": "llm", "usage": usage}
+    return {"answer": text.replace("[record]", "[claim record]"), "citations": cited, "clauses": by_clause, "record": by_record, "grounded": True, "mode": "llm", "usage": usage}
 
 
 def _best_part(question: str, text: str, limit: int) -> str:

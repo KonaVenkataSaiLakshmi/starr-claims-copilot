@@ -47,6 +47,7 @@ def _review(res: dict) -> tuple[str, list[dict], str]:
     rv = res.get("clause_review") or {}
     if rv.get("status") != "done":
         why = {"not_configured": "no model is set up", "no_policy": "I do not know which policy wording applies",
+               "pending": "the model is busy, so I will finish this as soon as it answers",
                "unavailable": "the model did not give an answer I could check"}.get(rv.get("status"), "this claim was processed before clause review existed")
         return f"I did not review the clauses: {why}. The reasons are the rules engine's own words.", [fact(f"Rules {res.get('rules_version')}")], "ask"
     cl, notes = rv["clauses"], rv["notes"]

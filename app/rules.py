@@ -408,6 +408,19 @@ def decide(adj: Adjudication, fraud_flags: list[str], cfg: dict, billed_total: D
 AUTO_OFFICER = "Officer agent"
 
 
+def review_reasons(decision: str, reject_clause: str | None, review: dict) -> list[str]:
+    """The part of `why_a_person` that depends on the clause review, so it can be judged again when the review is finished later."""
+    if review["status"] == "pending":
+        return ["the clause review is waiting for the AI model"]
+    if review["status"] != "done":
+        return ["the clause review did not run"]
+    if review["notes"]:
+        return ["the clause review and the rules engine disagree"]
+    if decision == "reject" and not any(c["clause"] == reject_clause and c["applies"] for c in review["clauses"]):
+        return ["the clause review did not confirm the reason for rejection"]
+    return []
+
+
 def why_a_person(decision: str, adj: Adjudication, cfg: dict, *, billed: Decimal, review: dict, assisted: list, member_source: str,
                  latin: bool, flags: list, orders: list | None = None) -> list[str]:
     """Reasons a person must decide this claim. Empty = the officer agent may confirm the recommendation itself.
@@ -428,12 +441,7 @@ def why_a_person(decision: str, adj: Adjudication, cfg: dict, *, billed: Decimal
         why.append("the AI model had to find a value on the page")
     if not latin:
         why.append("a page is not in English script")
-    if review["status"] != "done":
-        why.append("the clause review did not run")
-    elif review["notes"]:
-        why.append("the clause review and the rules engine disagree")
-    elif decision == "reject" and not any(c["clause"] == adj.reject_clause and c["applies"] for c in review["clauses"]):
-        why.append("the clause review did not confirm the reason for rejection")
+    why += review_reasons(decision, adj.reject_clause, review)
     if cap is not None and billed > Decimal(str(cap)):
         why.append(f"the bill is above the automatic limit of INR {cap}")
     return why

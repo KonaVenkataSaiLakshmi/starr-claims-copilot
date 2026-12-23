@@ -87,7 +87,9 @@ class Stand:
         self.sent.append(user)
         if self.fail:
             raise RuntimeError("model down")
-        return json.dumps(self.fields if user.startswith("Fields:") else {"clauses": self.clauses}), Usage(10, 5)
+        said = {c["id"] for c in self.clauses}                          # every other clause gets "not enough facts", so the review is complete
+        rest = [clause(c, None) for c in re.findall(r"(?m)^Clause (\d+\.\d+):", user) if c not in said and c[0] in "3456"]
+        return json.dumps(self.fields if user.startswith("Fields:") else {"clauses": self.clauses + rest}), Usage(10, 5)
 
 
 PAGE = [{"page": 2, "type": "discharge", "text": "Date of Admission: 12/10/2026  Ward 4\nFinal Diagnosis - Dengue fever\nDate of Discharge: 14/10/2026"}]
@@ -122,7 +124,7 @@ def run(tmp_path, monkeypatch):
     import app.graph as graph
     real = graph.analyze_files
 
-    def go(name, llm, blank=None, controls=None, start=None):
+    def go(name, llm, blank=None, controls=None, start=None, keep=None):
         if start:                                                       # the policy core answered, as on the live site
             monkeypatch.setattr("app.pipeline.resolve_member", lambda *a: Member(plan="smart", sum_insured=D(500000), dob=date(1980, 1, 1), first_policy_start=start, source="soap"))
         rules = tmp_path / name / "rules"
@@ -143,6 +145,8 @@ def run(tmp_path, monkeypatch):
         s.ensure_dirs()
         ctx = build_context(s, llm=llm)
         files = [str(p) for p in sorted((ROOT / "samples/claims/CLM004").iterdir()) if p.suffix.lower() in (".pdf", ".jpg", ".jpeg", ".png")]
+        if keep is not None:
+            keep.append(ctx)
         ctx.repo.enqueue("C", "STH0000000", files, "new")
         process_claim(ctx, "C")
         row = ctx.repo.get_claim("C")
@@ -165,7 +169,28 @@ def test_the_model_reviews_an_approved_claim_and_can_only_slow_it_down(run):
     assert (d["decision"], d["payable_amount"], d["lane"]) == ("approve", base["payable_amount"], "standard") and "5.2" in d["clause_review"]["notes"][0]
     assert run("differ-off", Stand([clause("5.2", True, "outside India are excluded")]), controls={"disagreement_leaves_fast_track": False})["lane"] == "fast_track"
     down = run("down", Stand(fail=True))
-    assert (down["decision"], down["lane"], down["clause_review"]["status"]) == ("approve", "standard", "unavailable")
+    assert (down["decision"], down["lane"], down["clause_review"]["status"]) == ("approve", "standard", "pending")
+
+
+@pytest.mark.parametrize("days,applies,final", [(3000, False, "approve"), (5, True, "reject"), (5, False, None)])
+def test_a_review_the_model_could_not_do_is_finished_later_not_skipped(run, days, applies, final):
+    from app.graph import finish_review
+
+    seen, adm = [], date(2026, 10, 1)
+    r = run("later", Stand(fail=True), start=adm - __import__("datetime").timedelta(days=days), keep=seen)
+    ctx = seen[0]
+    assert r["clause_review"]["status"] == "pending" and r["final"] is None and any("waiting for the AI model" in w for w in r["person_needed"])
+    assert ctx.repo.reviews_waiting()[0] == 1 and not finish_review(ctx)                           # not due yet
+    ctx.repo.review_later("C", -1)
+    assert finish_review(ctx) and ctx.repo.reviews_waiting()[0] == 1                                # still down: kept for another time
+    ctx.llm = Stand([clause("5.1", True, "documentation charges")] if days > 100 else [clause("3.1", applies, "within 30 days of the first policy start")])
+    ctx.repo.review_later("C", -1)
+    assert finish_review(ctx) and ctx.repo.reviews_waiting() == (0, None)
+    row = ctx.repo.get_claim("C")
+    res = json.loads(row["result"])
+    assert res["clause_review"]["status"] == "done" and "review_input" not in res and (row["final_decision"], row["officer"]) == (final, "Officer agent" if final else None)
+    assert bool(res["person_needed"]) == (final is None) and (res["decision"], res["payable_amount"]) == (r["decision"], r["payable_amount"])
+    assert "clause_review.finished" in [a["action"] for a in ctx.repo.audit_for("C")]
 
 
 def test_cover_time_from_the_policy_core_reaches_the_model(run):

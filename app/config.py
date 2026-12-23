@@ -73,6 +73,7 @@ class Settings:
     azure_di_endpoint: str = field(default_factory=lambda: os.getenv("AZURE_DI_ENDPOINT", "").rstrip("/"))
     azure_di_key: str = field(default_factory=lambda: os.getenv("AZURE_DI_KEY", ""))
     azure_di_api_version: str = field(default_factory=lambda: os.getenv("AZURE_DI_API_VERSION", "2024-11-30"))
+    azure_di_tps: float = field(default_factory=lambda: float(os.getenv("AZURE_DI_TPS", "1")))              # calls a second the Azure tier allows: free 1, paid 15
     ocr_engine: str = field(default_factory=lambda: os.getenv("OCR_ENGINE", "") or ("azure" if os.getenv("AZURE_DI_ENDPOINT") and os.getenv("AZURE_DI_KEY") else "tesseract"))
     # Serverless: how long one request may spend working on queued claims before answering (a claim already started always finishes; the function limit is 300 s)
     drive_budget_s: float = field(default_factory=lambda: float(os.getenv("DRIVE_BUDGET_S", "20")))     # start no new claim after this many seconds

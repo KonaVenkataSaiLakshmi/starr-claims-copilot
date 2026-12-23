@@ -123,13 +123,24 @@ def test_copilot_is_grounded_and_what_if_uses_rules(client):
     assert b["intent"] == "fraud_why" and "total_mismatch" in b["answer"]
 
 
+@pytest.mark.parametrize("question", ["why  this is rejected", "why was it denied", "reason for the decision?", "who approved this", "what is the decision", "can this be paid", "is it covered"])
+def test_both_chats_answer_a_question_about_the_decision_from_the_record(client, question):
+    submit(client, "CLM008")
+    h = {"X-Officer": "Priya"}
+    a = client.post("/api/claims/CLM008/chat", headers=h, json={"question": question}).json()
+    sid = client.post("/api/assistant", headers=h, json={"text": "CLM008"}).json()["session_id"]
+    b = client.post("/api/assistant", headers=h, json={"text": question, "session_id": sid}).json()
+    assert a["intent"] == b["skill"] == "decision" and a["answer"] == b["answer"]
+    assert a["answer"].startswith("CLM008") and "Why: " in a["answer"] and "total mismatch" in a["answer"] and "I don't know" not in a["answer"]
+
+
 def test_analytics_and_evals_endpoints(client):
     submit(client, "CLM004")
     a = client.get("/api/analytics").json()
     assert a["claims"] >= 1 and a["billed"] >= a["payable"] > 0 and a["decisions"]
     assert sum(h["n"] for h in a["time_hist"]) >= 1
     e = client.get("/api/evals").json()
-    assert set(e) == {"gold", "stress"}
+    assert set(e) == {"gold", "stress", "reject"}
 
 
 def test_retry_rules(client):

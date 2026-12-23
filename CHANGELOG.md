@@ -1,5 +1,11 @@
 # Changelog
 
+## Decisions explained, no review skipped, rejections measured (23 Dec)
+- **"Why is this rejected?"** and similar questions were not understood: the claim's Copilot tab searched the policy and said "I don't know", and the assistant once judged from the bill that a rejected claim could be paid. Both chats now answer from the recorded decision with its reason and clause, and the model may not give its own opinion on paying.
+- **No clause review is skipped.** When the model's free limit is reached the review waits, is finished automatically later, and until then the claim is not decided automatically. A review counts only when every clause was answered.
+- **Azure's free tier**: calls are paced to its limit instead of being refused and retried.
+- **Rejection test** (`evals/reject.py`, Evaluation tab): 14 of 14. The labelled claims contain no rejection, so nothing measured it before.
+
 ## Chats find claims, and documents cannot give orders (23 Dec)
 - **Officer assistant** finds a claim by any claim id (ids such as `CLM-20261223-2856C3` were not recognised), and a policy number opens its claims at once when they belong to one patient. An unknown id or policy number is said plainly.
 - **Claimant chat** shows the status, stay, bill total and decision of filed claims when given the policy number with the patient's name or the claim id, in any order. `CLM031` was read as a bill line of ₹31. An officer who types a name or id there is switched to officer mode.

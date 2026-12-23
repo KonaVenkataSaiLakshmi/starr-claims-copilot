@@ -10,10 +10,11 @@ pytest -q                                               # unit + integration (SQ
 TEST_PG_URL=postgresql://user@localhost/starr pytest -q # the same, plus the PostgreSQL variants
 python evals/run_evals.py --pack <claims pack>          # gold set (20 labelled claims) -> evals/reports/latest.json
 python evals/stress.py --pack <claims pack>             # degraded / tampered variants  -> evals/reports/stress.json
+python evals/reject.py --pack <claims pack>             # rejections and the limits around them -> evals/reports/reject.json
 python scripts/bench_db.py --claims 200000 --audit 400000   # DB scale (needs DATABASE_URL, PostgreSQL)
 ```
 
-## Automated tests (306)
+## Automated tests (339)
 
 | File | What it proves |
 |---|---|
@@ -100,6 +101,21 @@ docker compose run --rm --no-deps -e OCR_ENGINE=azure -e DATABASE_URL= -e BLOB_B
   python evals/run_evals.py --pack /pack --fresh --out /out/azure
 ```
 
+## Rejection set (14 cases)
+
+**14 / 14 passed.** The 20 labelled claims contain no rejection, so the reject row of their confusion matrix is empty. `evals/reject.py` runs real scanned claims with a chosen policy start date, or a rewritten diagnosis, and takes the expected answer from the policy wording.
+
+| Case | Clause | Expected | Passed |
+|---|---|---|---|
+| illness on day 10 and day 29 of cover | 3.1 | reject | 4/4 |
+| illness on day 40 | - | as labelled | 2/2 |
+| accident on day 10 | exempt from 3.1 | as labelled | 2/2 |
+| cataract after 12 and 23 months | 3.2 | reject | 2/2 |
+| cataract after 25 months | - | as labelled | 2/2 |
+| cosmetic treatment | 5.2 | reject | 2/2 |
+
+The cases were written by the same author as the rules, so they show that the wording is applied as read, not that Starr reads it the same way.
+
 ## Injection scan on the claims pack
 
 All 286 pages of the 60 claims were read with Tesseract and scanned: no page was flagged. The pack has no planted instructions, so this measures false alarms only; detection is measured by the 16 wordings in `test_injection.py`, a page read end to end by Tesseract, and the same page read by Azure on the live site (claim `NOTE-TEST`): found, and left for a person.
@@ -108,5 +124,5 @@ All 286 pages of the 60 claims were read with Tesseract and scanned: no page was
 
 - **Azure OCR on the full gold set** (above). A run with Tesseract standing in for Azure scored 19/20 decisions.
 - **The insurer's real core.** The sandbox core is used for lookups, decisions and read-back.
-- **Load with the language model on**, and load on Vercel. The free Groq limit is lower than this rate; a claim whose review is skipped goes to a person.
+- **Load with the language model on**, and load on Vercel. The free Groq limit is lower than this rate; a review that cannot run at once waits and is finished later.
 - **Handwritten Hindi** is not supported; printed Hindi was checked on synthetic pages only.

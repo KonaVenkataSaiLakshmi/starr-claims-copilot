@@ -14,7 +14,7 @@ disk, no system binaries and no background threads, so four things differ from t
 
 ## Steps
 
-1. **OCR** - in Azure create a *Document Intelligence* resource in **Central India**. Copy its endpoint and key. Use the S0 tier for real volume (the free tier allows 20 calls a minute and each page is one call).
+1. **OCR** - in Azure create a *Document Intelligence* resource in **Central India**. Copy its endpoint and key. The free tier (F0) is enough for the demonstration: it takes one page a second, files up to 4 MB and [500 pages a month](https://azure.microsoft.com/pricing/details/ai-document-intelligence/), and the app keeps to that pace. On another tier set `AZURE_DI_TPS` to its calls per second. For real volume without a bill, run the Docker install: Tesseract has no limit.
 2. **Database** - add a Postgres database to the Vercel project (Marketplace: Neon, Supabase...), in the same region as `regions` in `vercel.json` (Neon: Singapore). Use the *pooled* connection string. The integration sets `POSTGRES_URL`; either name works.
 3. **Import the repository** in Vercel (framework preset: Other). Keep the detected settings.
 4. **Environment variables** (Production), all as secrets, none in the repo:

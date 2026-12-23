@@ -39,6 +39,13 @@ def test_M4_every_fraud_type_is_exercised_by_planted_cases():
     assert all(v[0] == v[1] for k, v in s["groups"].items())                                 # robustness to blur/rotation/jpeg/noise too
 
 
+def test_M3_rejections_are_measured_and_limits_are_not_overstepped():
+    """The labelled claims hold no rejection, so evals/reject.py measures it."""
+    r = json.loads((REP / "reject.json").read_text())
+    assert r["passed"] == r["cases"] and sum(r["confusion"]["reject"].values()) >= 8
+    assert {x["clause"] for x in r["results"]} == {"3.1", "3.2", "5.2", None}                 # every rule that rejects, and cases that must not be rejected
+
+
 def test_M5_M6_M7_G2_endpoints_and_modules_exist():
     from app.main import create_app
     from app.config import Settings

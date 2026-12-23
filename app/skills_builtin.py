@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import time
 
+from . import explain
 from .skills import REGISTRY, SkillResult, skill
 
 inr = lambda n: "₹" + f"{float(n):,.2f}".rstrip("0").rstrip(".") if n is not None else "-"
@@ -17,7 +18,7 @@ def _unfinished(r: dict) -> SkillResult | None:
     return None
 
 
-@skill("claim_summary", "Case file for a claim or patient: status, documents, prescriptions, payable, signals, latest activity", [r"\b(summary|overview|status|tell me about|what happened|details|about|case|file)\b"], priority=90)
+@skill("claim_summary", "Case file for a claim or patient: status, documents, prescriptions, payable, signals, latest activity", [r"\b(summar\w*|overview|status|tell me about|what happened|details|about|case|file)\b"], priority=90)
 def claim_summary(sc):
     r = sc.report(sc.claim_id)
     if (u := _unfinished(r)):
@@ -48,6 +49,17 @@ def claim_summary(sc):
     txt = "\n".join([head, stay, money, f"Documents: {kinds}", rxline, links and "Originals (each open is audited):\n" + links, sig,
                      f"Reading confidence: {r['confidence']['level']}", "Latest activity:\n" + last]).replace("\n\n", "\n")
     return SkillResult(txt, [{"type": "claim", "claim": sc.claim_id}], ["policy calculation", "fraud signals", "confidence", "audit trail", "receipts"])
+
+
+@skill("decision", "Why a claim was approved, reduced, rejected or queried, by whom, and the clause it rests on", explain.ASKS_DECISION, priority=12)
+def decision(sc):
+    r = sc.report(sc.claim_id)
+    if (u := _unfinished(r)):
+        return u
+    import json as _j
+    txt, clauses = explain.decision(r, _j.loads(sc.ctx.repo.get_claim(sc.claim_id)["result"]))
+    return SkillResult(txt, [{"type": "claim", "claim": sc.claim_id}] + [{"type": "clause", "claim": sc.claim_id, "clause": c} for c in clauses],
+                       ["policy calculation", "fraud signals", "audit trail"])
 
 
 def _med_line(m: dict) -> str:
@@ -231,20 +243,19 @@ def declared_vs_read(sc):
     return SkillResult(f"Typed by the claimant vs read from documents ({sc.claim_id}):\n" + ("\n".join(rows) or "• nothing comparable was typed"), [{"type": "claim", "claim": sc.claim_id}])
 
 
-@skill("ask_documents", "Any other question about one claim, answered only from its documents, or “I don't know”", [], priority=95)
+@skill("ask_documents", "Any other question about one claim, answered only from its documents, record and policy, or “I don't know”", [], priority=95)
 def ask_documents(sc):
-    from .llm import answer
-    a = sc.ctx.repo.get_analysis(sc.claim_id)
-    if not a:
+    r = sc.report(sc.claim_id)
+    if "fields" not in r:
         return SkillResult(f"I don't know yet: {sc.claim_id} has no analysed documents.", followups=["audit trail"], data={"unknown": True})
-    sc.loaded[sc.claim_id] = {"sections": ["page text"]}
-    pages = [{"page": p["idx"] + 1, "type": p["doc_type"], "text": p["text"]} for p in a["pages"]]
-    who = str((a["fields"].get("patient_name") or {}).get("value") or "")
+    sc.loaded[sc.claim_id] = {"sections": ["page text", "record"]}
+    who = str(next((f["value"] for f in r["fields"] if f["key"] == "patient_name"), "") or "")
     question = sc.text                                                    # naming the claim is not part of the question, and would match every page
     for w in [sc.claim_id, *who.split()]:
         question = re.sub(rf"(?i)\b{re.escape(w)}\b", " ", question)
-    out = answer(sc.ctx.llm, question.strip() or sc.text, {"pages": pages, "fields": {k: v.get("value") for k, v in a["fields"].items()}})
-    return SkillResult(f"{sc.claim_id}: {out['answer']}", [{"type": "page", "claim": sc.claim_id, "page": n} for n in out["citations"]],
+    out = explain.ask(sc.ctx, sc.claim_id, question.strip() or sc.text, r)
+    return SkillResult(f"{sc.claim_id}: {out['answer']}".replace(f"{sc.claim_id}: {sc.claim_id} ", f"{sc.claim_id} "), [{"type": "page", "claim": sc.claim_id, "page": n} for n in out["citations"]]
+                       + [{"type": "clause", "claim": sc.claim_id, "clause": c} for c in out.get("clauses") or []],
                        ["summary", "documents", "policy calculation"], {"mode": out["mode"], "unknown": out["mode"] == "unknown"})
 
 

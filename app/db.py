@@ -98,8 +98,11 @@ _V5 = [
 ]
 _V6 = ["CREATE INDEX IF NOT EXISTS claims_policy ON claims(policy_number, received_at)"]
 _V7 = ["CREATE TABLE IF NOT EXISTS blobs(key TEXT PRIMARY KEY, data %BYTES%, content_type TEXT, size INTEGER, created DOUBLE PRECISION)"]
+_V8 = ["ALTER TABLE claims ADD COLUMN review_due DOUBLE PRECISION",               # when to run an unfinished clause review again; NULL = nothing to do
+       "CREATE INDEX IF NOT EXISTS claims_review_due ON claims(review_due) WHERE review_due IS NOT NULL"]
 MIGRATIONS: list[tuple[int, str]] = [(1, "base schema"), (2, "intake sessions + relay cursor"), (3, "patient lookup index"),
-                                     (4, "prescription knowledge base"), (5, "per-page text table"), (6, "policy lookup index"), (7, "database blob store")]
+                                     (4, "prescription knowledge base"), (5, "per-page text table"), (6, "policy lookup index"), (7, "database blob store"),
+                                     (8, "clause reviews to finish")]
 
 
 class _Tx:
@@ -206,7 +209,7 @@ class Repo:
                 if version in have:
                     continue
                 ddls = {1: _TABLES + [_AUDIT["pg" if self.pg else "sqlite"]] + _INDEXES,
-                        2: _V2, 3: _V3, 4: _V4, 5: _V5, 6: _V6, 7: [d.replace("%BYTES%", "BYTEA" if self.pg else "BLOB") for d in _V7]}[version]
+                        2: _V2, 3: _V3, 4: _V4, 5: _V5, 6: _V6, 8: _V8, 7: [d.replace("%BYTES%", "BYTEA" if self.pg else "BLOB") for d in _V7]}[version]
                 for ddl in ddls:
                     t.x(ddl)
                 t.x("INSERT INTO schema_version VALUES(?,?,?)", (version, name, time.time()))
@@ -224,7 +227,7 @@ class Repo:
                      progress='{}', attempts=0, error=NULL, files=excluded.files, received_at=excluded.received_at, day=excluded.day,
                      started_at=NULL, finished_at=NULL, next_run=0, lease_until=0, result=NULL, analysis_key=NULL, member=NULL,
                      decision=NULL, payable=NULL, billed=NULL, cost_inr=NULL, lane=NULL, lane_rank=NULL, patient=NULL,
-                     final_decision=NULL, final_payable=NULL, officer=NULL, decided_at=NULL, push_state=NULL, purged_at=NULL""",
+                     final_decision=NULL, final_payable=NULL, officer=NULL, decided_at=NULL, push_state=NULL, purged_at=NULL, review_due=NULL""",
                 (claim_id, policy_number, source, json.dumps(files), now, time.strftime("%Y-%m-%d", time.localtime(now))))
             t.xmany("INSERT INTO claim_files VALUES(?,?) ON CONFLICT DO NOTHING",
                     [(claim_id, f[5:]) for f in files if f.startswith("blob:")])
@@ -277,6 +280,27 @@ class Repo:
                 (json.dumps(result), key, json.dumps(member), rules_version, result["decision"], result["payable_amount"],
                  float(f.get("total_billed") or 0), float((timings.get("cost") or {}).get("total_inr", 0)), lane,
                  LANE_RANK.get(lane, 9), f.get("patient_name"), time.time(), json.dumps(timings), claim_id))
+
+    def review_later(self, claim_id: str, seconds: float) -> None:
+        self._x("UPDATE claims SET review_due=? WHERE claim_id=? AND status='ready'", (time.time() + seconds, claim_id))
+
+    def lease_review(self, lease_s: float = 300) -> dict | None:
+        """Take one claim whose clause review is due. The lease is the due time itself: a worker that dies leaves it to the next one."""
+        now, lock = time.time(), " FOR UPDATE SKIP LOCKED" if self.pg else ""
+        rows = self._q(f"""UPDATE claims SET review_due=? WHERE claim_id=(SELECT claim_id FROM claims WHERE review_due<=? AND status='ready'
+                           ORDER BY review_due LIMIT 1{lock}) RETURNING *""", (now + lease_s, now))
+        return rows[0] if rows else None
+
+    def reviews_waiting(self) -> tuple[int, float | None]:
+        """How many clause reviews are unfinished, and when the first of them is due."""
+        r = self._q("SELECT COUNT(*) AS n, MIN(review_due) AS due FROM claims WHERE review_due IS NOT NULL")[0]
+        return int(r["n"]), r["due"]
+
+    def save_review(self, claim_id: str, received_at: float, result: dict, seconds: float | None) -> bool:
+        """Store a finished review (or, with `seconds`, one that must be tried again). False if the claim was submitted afresh meanwhile."""
+        lane = result.get("lane")
+        return bool(self._x("UPDATE claims SET result=?, lane=?, lane_rank=?, review_due=? WHERE claim_id=? AND status='ready' AND received_at=?",
+                            (json.dumps(result), lane, LANE_RANK.get(lane, 9), None if seconds is None else time.time() + seconds, claim_id, received_at)))
 
     def auto_decide(self, claim_id: str, decision: str, payable: int, who: str) -> bool:
         """Record an automatic decision, unless a person has already decided or the claim is on legal hold."""

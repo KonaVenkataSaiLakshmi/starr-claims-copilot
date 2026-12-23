@@ -404,7 +404,11 @@ def create_app(settings: Settings | None = None, ctx: Context | None = None, sta
             for key, created, _ in list(c.blobs.iter("parts/")):
                 if created < time.time() - 86400:
                     c.blobs.delete(key)
-        return {"queue_depth": depth}
+        waiting, due = c.repo.reviews_waiting()
+        if st.drive_on_poll and not depth and due is not None and 0 < due - time.time() < 60:
+            time.sleep(due - time.time())                               # the model's limit clears within the minute: finish the review here
+            nudge()
+        return {"queue_depth": depth, "reviews_waiting": waiting}
 
     @app.get("/api/claims")
     def list_claims(response: Response, view: str = "work", status: str | None = None, lane: str | None = None,
@@ -432,7 +436,8 @@ def create_app(settings: Settings | None = None, ctx: Context | None = None, sta
         """What the queue screen draws, in one call: the count of every filter, one page of claims and the total in the chosen filter."""
         page, counts = Response(), C().repo.view_counts()
         rows = list_claims(page, view=view, limit=limit, offset=offset, q=q)
-        return {"counts": counts, "rows": rows, "total": int(page.headers["X-Total-Count"])}
+        due = C().repo.reviews_waiting()[1]
+        return {"counts": counts, "review_due": due is not None and due <= time.time() + 60, "rows": rows, "total": int(page.headers["X-Total-Count"])}
 
     @app.get("/api/queue/counts")
     def queue_counts():
@@ -547,6 +552,8 @@ def create_app(settings: Settings | None = None, ctx: Context | None = None, sta
         if body.action == "approve":
             if rec == "query" and len(body.reason.strip()) < 10:      # confirming a query sends the claim back with questions: say what is open
                 raise HTTPException(400, "confirming a query needs a written note of what is still open (at least 10 characters)")
+            if (jload(r["result"]).get("clause_review") or {}).get("status") == "pending" and len(body.reason.strip()) < 10:
+                raise HTTPException(400, "the AI model has not reviewed the policy clauses yet: wait for it, or write a note saying you checked them (at least 10 characters)")
             decision, pay, reason = rec, rec_pay, body.reason.strip()
         else:
             if body.decision not in DECISIONS or body.payable_amount is None:
@@ -706,7 +713,7 @@ def create_app(settings: Settings | None = None, ctx: Context | None = None, sta
     @app.get("/api/evals")
     def evals():
         out = {}
-        for key, name in (("gold", "latest.json"), ("stress", "stress.json")):
+        for key, name in (("gold", "latest.json"), ("stress", "stress.json"), ("reject", "reject.json")):
             f = ROOT / "evals" / "reports" / name
             out[key] = json.loads(f.read_text()) if f.exists() else None
         return out

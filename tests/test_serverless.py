@@ -171,6 +171,32 @@ def test_azure_read_retries_429_and_polls_until_done(tmp_path):
         ocr.ENGINE.update(name="tesseract", endpoint="", key="")
 
 
+def test_azure_calls_keep_to_the_free_limit_and_a_used_up_month_is_said(tmp_path, monkeypatch):
+    """Free tier: one page sent and one result asked for per second. Four pages at once must queue up instead of being refused."""
+    from concurrent.futures import ThreadPoolExecutor
+    from app import ocr
+    monkeypatch.setattr(ocr, "PACE", ocr.Pace())
+    monkeypatch.setitem(ocr.ENGINE, "endpoint", "https://x")
+    monkeypatch.setitem(ocr.ENGINE, "key", "k")
+    at = {"post": [], "get": []}
+
+    class Http:
+        def post(self, *a, **k):
+            at["post"].append(time.monotonic())
+            return R(202, headers={"operation-location": "https://x/op"})
+
+        def get(self, *a, **k):
+            at["get"].append(time.monotonic())
+            return R(200, AZURE_PAGE)
+    png = _png(tmp_path)
+    with ThreadPoolExecutor(4) as ex:
+        assert [r[0].text for r in ex.map(lambda _: ocr._azure_read(png, 1000, http=Http()), range(4))] == ["Room Rent 13500"] * 4
+    for kind in at:
+        assert all(b - a >= 0.99 for a, b in zip(at[kind], at[kind][1:])), at
+    with pytest.raises(RuntimeError, match="free monthly pages"):
+        ocr._azure_read(png, 1000, http=FakeHttp([R(429, headers={"retry-after": "86400"})], []), sleep=lambda s: None)
+
+
 def test_pdf_renders_without_poppler(tmp_path, monkeypatch):
     import app.ocr as ocr
     monkeypatch.setattr(ocr.shutil, "which", lambda name: None)
@@ -274,7 +300,7 @@ def test_screens_answer_at_once_and_work_runs_on_the_side(tmp_path, monkeypatch)
     assert r.status_code == 200, r.text
     assert [x["status"] for x in c.get("/api/claims").json()] == ["queued"]
     assert c.get("/api/claims/T1?wait=false").json()["status"] == "queued" and ran == []
-    assert c.post("/api/work").json() == {"queue_depth": 1} and c.get("/api/work").status_code == 200 and ran == [None, None]
+    assert c.post("/api/work").json() == {"queue_depth": 1, "reviews_waiting": 0} and c.get("/api/work").status_code == 200 and ran == [None, None]
     c.get("/api/claims/T1")                                     # an API client that only polls the status still gets its claim run
     assert ran[2:] == ["T1"]
     static = Path(__file__).resolve().parents[1] / "static"

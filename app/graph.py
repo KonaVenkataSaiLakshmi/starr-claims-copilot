@@ -9,8 +9,8 @@ Two graphs, deliberately different in how they route:
    edge that sets the officer-queue lane (fast_track / standard / investigate / reject_review).
 
 2. OFFICER COPILOT (`build_copilot_graph`) - intent router -> specialist -> respond. Questions ARE open-ended, so the
-   router is rules-first (free, ~0 ms) and falls back to a small LLM call only when no rule is confident. Specialists
-   are grounded in ONE claim; "what-if" re-runs the deterministic rules engine and never asks a model for a number.
+   router uses rules and the assistant's skills (free, ~0 ms); a question none of them knows goes to the model once, together
+   with the claim's pages, record and policy clauses. Specialists are grounded in ONE claim; "what-if" re-runs the deterministic rules engine and never asks a model for a number.
 """
 from __future__ import annotations
 
@@ -27,10 +27,11 @@ from rapidfuzz import fuzz
 from . import fraud as fraud_mod
 from .claimdoc import analyze_files
 from .grounding import rank
-from .llm import LABEL_TOKENS, IncompleteReply, NoLLM, Usage, answer as llm_answer, locate_fields, review_claim
+from .explain import ASKS_DECISION, ask
+from .llm import NoLLM, Usage, locate_fields, review_claim
 from .policy import plan_key
 from .injection import scan
-from .rules import AUTO_OFFICER, Member, adjudicate, decide, parse_iso, pick_config, why_a_person
+from .rules import AUTO_OFFICER, Member, adjudicate, decide, parse_iso, pick_config, review_reasons, why_a_person
 
 
 # =============================================================================== claim workflow
@@ -50,6 +51,8 @@ class ClaimState(TypedDict, total=False):
     bill_items: list
     orders: list           # text on the pages that tries to instruct the software (app/injection.py)
     lane: str
+    base_lane: str         # before the clause review had its say
+    review_again: float | None   # seconds until an unfinished review is run again
     timings: dict
     result: dict
     t0: float
@@ -91,6 +94,80 @@ def _comparable(adj) -> set[str] | None:
     if adj.missing_facts:
         return set()
     return {adj.reject_clause} if adj.reject_clause else None
+
+
+def _lane(base: str, ctl: dict, review: dict, assisted: list, orders: list) -> str:
+    """A clean claim leaves the fast lane when the model found a field, disagrees or has not answered, or a page gives orders."""
+    if base == "fast_track" and (assisted or orders or (ctl["disagreement_leaves_fast_track"] and review["notes"])
+                                 or (ctl["no_review_leaves_fast_track"] and review["status"] in ("unavailable", "pending"))):
+        return "standard"
+    return base
+
+
+REVIEW_TRIES = 10
+
+
+def _next_try(ctx, review: dict) -> float | None:
+    """Seconds until an unfinished review is run again. A rate limit never uses up a try; other failures do, and after ten a person
+    decides without it. Marks the review as pending. None = nothing more to do."""
+    if review["status"] != "unavailable":
+        return None
+    limit = getattr(ctx.llm, "blocked_until", 0.0) - time.monotonic()
+    tries = review.get("tries", 0) + (0 if limit > 0 else 1)
+    review["tries"] = tries
+    if tries >= REVIEW_TRIES:
+        return None
+    review["status"] = "pending"
+    return limit + 1 if limit > 0 else min(6 * 3600.0, 30.0 * 2 ** tries)
+
+
+def officer_agent(ctx, claim_id: str, decision: str, payable: int, reason: str, version: str) -> None:
+    """Confirm the recommendation without a person. A person can still override it, with a reason, like any decision."""
+    from .soap import push_decision
+
+    repo = ctx.repo
+    if not repo.auto_decide(claim_id, decision, payable, AUTO_OFFICER):
+        return                                                                 # a person got there first
+    repo.audit(claim_id, AUTO_OFFICER, "officer.auto_decided", {"final": {"decision": decision, "payable": payable}, "reason": reason, "rules_version": version})
+    if ctx.core is not None and ctx.settings.soap_push_decisions:
+        try:
+            repo.update(claim_id, push_state=push_decision(repo, ctx.core, claim_id, decision, payable, reason, 0)["state"])
+        except Exception as e:                                                 # the decision stands; the outbox keeps it for another try
+            repo.update(claim_id, push_state="failed")
+            log.warning("automatic decision for %s not pushed yet: %s", claim_id, e)
+
+
+def finish_review(ctx) -> bool:
+    """Run one clause review that could not be finished when its claim was processed, usually because the model's free limit was
+    reached. No review is skipped: the claim waits for a person until this is done, then the officer agent may decide it."""
+    import json
+
+    row = ctx.repo.lease_review()
+    if row is None:
+        return False
+    cid, res = row["claim_id"], json.loads(row["result"])
+    todo, old = res["review_input"], res["clause_review"]
+    cfg = next((c for c in ctx.all_cfgs if c["version"] == res["rules_version"]), ctx.cfg)
+    pol = ctx.policies.get(res["plan"] or "")
+    explained, review, usage = review_claim(ctx.llm, res["ledger"], pol.clauses if pol else {}, todo["facts"], sections=cfg["model"]["review_sections"],
+                                             compare=None if todo["compare"] is None else set(todo["compare"]))
+    review["tries"] = old.get("tries", 0)
+    again = _next_try(ctx, review)
+    before = review_reasons(res["decision"], todo["reject_clause"], old)
+    res.update(clause_review=review, lane=_lane(todo["lane"], cfg["model"], review, res["assisted_fields"], res["document_instructions"]),
+               person_needed=[w for w in res["person_needed"] if w not in before] + review_reasons(res["decision"], todo["reject_clause"], review),
+               cost_inr=round(res["cost_inr"] + usage.cost_inr(*ctx.llm.inr_per_mtok), 4))
+    if again is None:
+        for d, ex in zip(res["ledger"], explained):
+            d.update(explanation=ex["text"], quotes=ex["quotes"], llm_assisted=ex["assisted"])
+        res.pop("review_input")
+    if not ctx.repo.save_review(cid, row["received_at"], res, again):
+        return True
+    if again is None:
+        ctx.repo.audit(cid, "system", "clause_review.finished", {k: review[k] for k in ("status", "model", "notes")} | {"decided_before": row["final_decision"]})
+        if not res["person_needed"]:
+            officer_agent(ctx, cid, res["decision"], res["payable_amount"], res["reason"], res["rules_version"])
+    return True
 
 
 def build_claim_graph(ctx):
@@ -186,23 +263,20 @@ def build_claim_graph(ctx):
         repo.set_progress(s["claim_id"], "explain", 0, 1)
         explained, review, usage = review_claim(ctx.llm, ledger, clause_texts, _review_facts(s, pol), compare=_comparable(s["adj"]),
                                                  sections=s["cfg"]["model"]["review_sections"])
+        again = _next_try(ctx, review)
         first = s["llm_usage"]
         usage = Usage(usage.input_tokens + first.input_tokens, usage.output_tokens + first.output_tokens)
         for d, ex in zip(ledger, explained):
             d.update(explanation=ex["text"], quotes=ex["quotes"], llm_assisted=ex["assisted"])
-        return {"ledger": ledger, "llm_usage": usage, "review": review,
+        return {"ledger": ledger, "llm_usage": usage, "review": review, "review_again": again,
                 "timings": {**s["timings"], "explain_s": round(time.perf_counter() - t, 3)}}
 
     def triage(s: ClaimState) -> ClaimState:
         """Deterministic routing: which officer lane does this claim go to?"""
-        lane = "investigate" if s["flags"] else LANES[s["decision"]]
-        if lane == "fast_track" and any(getattr(pg, "script", "latin") != "latin" for pg in s["ca"].pages):
-            lane = "standard"                      # Hindi pages are read with lower certainty: a person always looks first
-        ctl = s["cfg"]["model"]
-        if lane == "fast_track" and (s["assisted"] or s["orders"] or (ctl["disagreement_leaves_fast_track"] and s["review"]["notes"])
-                                     or (ctl["no_review_leaves_fast_track"] and s["review"]["status"] == "unavailable")):
-            lane = "standard"                      # the model found a field, disagrees, or did not answer: a person looks properly
-        return {"lane": lane}
+        base = "investigate" if s["flags"] else LANES[s["decision"]]
+        if base == "fast_track" and any(getattr(pg, "script", "latin") != "latin" for pg in s["ca"].pages):
+            base = "standard"                      # Hindi pages are read with lower certainty: a person always looks first
+        return {"base_lane": base, "lane": _lane(base, s["cfg"]["model"], s["review"], s["assisted"], s["orders"])}
 
     def route_after_triage(s: ClaimState) -> str:
         return "needs_officer" if s["lane"] in ("investigate", "reject_review") else "clean"
@@ -241,6 +315,10 @@ def build_claim_graph(ctx):
         }
         result["person_needed"] = why_a_person(s["decision"], adj, s["cfg"], billed=Decimal(str(tb or 0)), review=s["review"], assisted=s["assisted"],
                                                member_source=s["member"].source, latin=all(getattr(p, "script", "latin") == "latin" for p in ca.pages), flags=flags, orders=s["orders"])
+        if s["review_again"] is not None:
+            compare = _comparable(adj)
+            result["review_input"] = {"facts": _review_facts(s, pol), "compare": None if compare is None else sorted(compare), "lane": s["base_lane"],
+                                      "reject_clause": adj.reject_clause}
         from . import outcome as outcome_mod
         result["outcome"] = outcome_mod.build(tb, adj.payable, s["decision"], s["reason"], result["fraud_flags"], sorted(set(adj.missing_facts)))
         analysis = {
@@ -262,23 +340,11 @@ def build_claim_graph(ctx):
                    {"decision": s["decision"], "payable": result["payable_amount"], "flags": result["fraud_flags"],
                     "rules_version": s["cfg"]["version"], "lane": s["lane"], "reason": s["reason"],
                     "clause_review": {k: s["review"][k] for k in ("status", "model", "notes")}})
+        if s["review_again"] is not None:
+            repo.review_later(s["claim_id"], s["review_again"])
         if not result["person_needed"]:
-            _officer_agent(s["claim_id"], s["decision"], result["payable_amount"], s["reason"], s["cfg"]["version"])
+            officer_agent(ctx, s["claim_id"], s["decision"], result["payable_amount"], s["reason"], s["cfg"]["version"])
         return {"result": result, "timings": timings}
-
-    def _officer_agent(claim_id: str, decision: str, payable: int, reason: str, version: str) -> None:
-        """Confirm the recommendation without a person. A person can still override it, with a reason, like any decision."""
-        from .soap import push_decision
-
-        if not repo.auto_decide(claim_id, decision, payable, AUTO_OFFICER):
-            return                                                                 # a person got there first
-        repo.audit(claim_id, AUTO_OFFICER, "officer.auto_decided", {"final": {"decision": decision, "payable": payable}, "reason": reason, "rules_version": version})
-        if ctx.core is not None and st.soap_push_decisions:
-            try:
-                repo.update(claim_id, push_state=push_decision(repo, ctx.core, claim_id, decision, payable, reason, 0)["state"])
-            except Exception as e:                                                 # the decision stands; the outbox keeps it for another try
-                repo.update(claim_id, push_state="failed")
-                log.warning("automatic decision for %s not pushed yet: %s", claim_id, e)
 
     g = StateGraph(ClaimState)
     for name, fn in (("extract", extract), ("member", member), ("fraud", fraud), ("adjudicate", adjudicate_node),
@@ -301,7 +367,7 @@ class CopilotState(TypedDict, total=False):
     claim_id: str
     question: str
     intent: str
-    route_mode: str        # rule | llm | default
+    route_mode: str        # rule | skill | open question
     answer: str
     citations: list
     detail: dict
@@ -310,10 +376,11 @@ class CopilotState(TypedDict, total=False):
 
 INTENT_RULES: list[tuple[str, re.Pattern]] = [
     ("what_if", re.compile(r"\bwhat if\b|\bsuppose\b|\bif (the|it|she|he|they)\b.*\b(was|were|had|is)\b|\bwould (the )?(payable|amount)\b|\bhypothetical", re.I)),
-    ("fraud_why", re.compile(r"\b(flag|flagged|fraud|suspicious|duplicate|mismatch|tamper|forg|query|why .*(query|queried))", re.I)),
+    ("decision", re.compile("|".join(f"(?:{p})" for p in ASKS_DECISION), re.I)),
+    ("fraud_why", re.compile(r"\b(flag|flagged|fraud|suspicious|duplicate|mismatch|tamper|forg)", re.I)),
     ("explain_line", re.compile(r"\b(why|how)\b.*\b(deduct|reduc|payable|paid|pay|capped|cut|lower|less|disallow|not payable|amount|proportion)|\bexplain\b|\bcalculation\b|\bbreak ?down\b", re.I)),
     ("policy", re.compile(r"\bclause\b|\bpolicy\b|\bwaiting period\b|\bco-?pay\b|\bsub-?limit\b|\bexclusion\b|\bcovered\b|\bcoverage\b|\bwording\b|\broom rent limit\b", re.I)),
-    ("doc_qa", re.compile(r"\b(who|when|which|where|what)\b.*\b(name|date|admit|admitted|discharge|diagnos|doctor|hospital|bill|procedure|age|dob|prescri|lab)", re.I)),
+    ("doc_qa", re.compile(r"\b(who|when|which|where|what)\b.*\b(name|date|admit|admitted|discharge|diagnos|doctor|hospital|bill|procedure|age|dob|lab)", re.I)),
 ]
 
 
@@ -326,28 +393,25 @@ KEYWORD_CLAUSES = [
 ]
 
 
-def classify_intent(question: str, llm) -> tuple[str, str, Usage]:
-    """Rules first (free). LLM only if nothing matches AND a model is configured; otherwise default to doc_qa."""
+def classify_intent(question: str) -> tuple[str, str]:
+    """-> (intent, how it was chosen). Rules first, then the officer assistant's skills, so both chats understand the same questions.
+    Anything else is `doc_qa`: the model reads the question together with the pages, the record and the policy, in one call."""
+    from . import skills as sk, skills_builtin  # noqa: F401  (registers the built-ins)
     for name, rx in INTENT_RULES:
         if rx.search(question):
-            return name, "rule", Usage()
-    usage = Usage()
-    if not isinstance(llm, NoLLM):
-        try:
-            text, usage = llm.complete("Classify the claims-officer question into exactly one of: what_if, fraud_why, explain_line, policy, doc_qa. Reply with the label only.",
-                                       question, LABEL_TOKENS)
-            label = text.strip().lower().split()[0].strip(".,\"'")
-            if label in {"what_if", "fraud_why", "explain_line", "policy", "doc_qa"}:
-                return label, "llm", usage
-        except IncompleteReply as e:
-            usage = e.usage
-        except Exception:
-            pass
-    return "doc_qa", "default", usage
+            return name, "rule"
+    for s in sorted(sk.REGISTRY.values(), key=lambda s: s.priority):
+        if s.scope == "claim" and any(p.search(question) for p in s.patterns):
+            return s.name, "skill"
+    return "doc_qa", "open question"
 
 
 def build_copilot_graph(ctx):
     import json
+
+    from . import skills as sk
+    from .assistant import SkillContext
+    sk.load_dir(ctx.settings.skills_dir)
 
     def load(cid: str) -> dict:
         row = ctx.repo.get_claim(cid)
@@ -357,11 +421,16 @@ def build_copilot_graph(ctx):
                 "member": json.loads(row["member"] or "{}")}
 
     def router(s: CopilotState) -> CopilotState:
-        intent, mode, usage = classify_intent(s["question"], ctx.llm)
-        return {"intent": intent, "route_mode": mode, "cost_inr": usage.cost_inr(*ctx.llm.inr_per_mtok)}
+        intent, mode = classify_intent(s["question"])
+        return {"intent": intent, "route_mode": mode, "cost_inr": 0.0}
 
     def pick(s: CopilotState) -> str:
-        return s["intent"]
+        return s["intent"] if s["intent"] in ("explain_line", "policy", "fraud_why", "what_if", "doc_qa") else "skill"
+
+    def skill_node(s: CopilotState) -> CopilotState:
+        load(s["claim_id"])                                               # not processed yet: say so
+        out = sk.REGISTRY[s["intent"]].handler(SkillContext(ctx, s["question"], s["claim_id"], [s["claim_id"]], "copilot"))
+        return {"answer": out.answer, "citations": [{k: x[k]} for x in out.sources for k in ("page", "clause") if k in x], "detail": {}}
 
     def explain_line_node(s: CopilotState) -> CopilotState:
         d = load(s["claim_id"])
@@ -389,8 +458,7 @@ def build_copilot_graph(ctx):
             ids = list(pol.clauses)
             hits = [ids[i] for share, i in rank(q, [pol.clauses[c] for c in ids])[:2] if share >= 0.5]
         if not hits:
-            return {"answer": f"I don't know. I could not find that in the {pol.title} policy wording. Which rule do you mean: room rent, co-pay, "
-                              "waiting periods, sub-limits, non-payable items or exclusions?", "citations": [], "detail": {"mode": "unknown"}}
+            return doc_node(s)
         hits = hits[:3]
         return {"answer": "\n".join(f"Clause {c} ({pol.title}): {pol.clauses[c]}" for c in hits),
                 "citations": [pol.cite(c) for c in hits]}
@@ -452,10 +520,9 @@ def build_copilot_graph(ctx):
                 "citations": [{"clause": c} for c in adj.clauses], "detail": {"before": before, "after": int(adj.payable)}}
 
     def doc_node(s: CopilotState) -> CopilotState:
-        d = load(s["claim_id"])
-        pages = [{"page": p["idx"] + 1, "type": p["doc_type"], "text": p["text"]} for p in d["analysis"]["pages"]]
-        out = llm_answer(ctx.llm, s["question"], {"pages": pages, "fields": d["result"]["fields"], "min_match": ctx.cfg["model"]["answer_min_match"]})
-        return {"answer": out["answer"], "citations": [{"page": c} for c in out["citations"]],
+        load(s["claim_id"])
+        out = ask(ctx, s["claim_id"], s["question"])
+        return {"answer": out["answer"], "citations": [{"page": c} for c in out["citations"]] + [{"clause": c} for c in out.get("clauses") or []],
                 "cost_inr": s.get("cost_inr", 0) + out["usage"].cost_inr(*ctx.llm.inr_per_mtok), "detail": {"mode": out["mode"], "grounded": out["grounded"]}}
 
     def respond(s: CopilotState) -> CopilotState:
@@ -464,11 +531,11 @@ def build_copilot_graph(ctx):
     g = StateGraph(CopilotState)
     g.add_node("router", router)
     for n, fn in (("explain_line", explain_line_node), ("policy", policy_node), ("fraud_why", fraud_node),
-                  ("what_if", what_if_node), ("doc_qa", doc_node), ("respond", respond)):
+                  ("what_if", what_if_node), ("doc_qa", doc_node), ("skill", skill_node), ("respond", respond)):
         g.add_node(n, fn)
     g.add_edge(START, "router")
-    g.add_conditional_edges("router", pick, {k: k for k in ("explain_line", "policy", "fraud_why", "what_if", "doc_qa")})
-    for n in ("explain_line", "policy", "fraud_why", "what_if", "doc_qa"):
+    g.add_conditional_edges("router", pick, {k: k for k in ("explain_line", "policy", "fraud_why", "what_if", "doc_qa", "skill")})
+    for n in ("explain_line", "policy", "fraud_why", "what_if", "doc_qa", "skill"):
         g.add_edge(n, "respond")
     g.add_edge("respond", END)
     return g.compile(name="officer_copilot")

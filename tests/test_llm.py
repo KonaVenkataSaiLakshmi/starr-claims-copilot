@@ -57,14 +57,13 @@ def test_incomplete_reply_is_raised_with_its_usage(name):
 
 
 @pytest.mark.parametrize("name", BAD_REPLIES)
-def test_officer_gets_built_in_answers_and_cost_is_kept(name):
+def test_officer_gets_built_in_answers_and_cost_is_kept(name, monkeypatch):
+    monkeypatch.setattr("app.llm.time.sleep", lambda s: None)
     out = answer(fake(BAD_REPLIES[name]), QUESTION, CLAIM)
     assert out["answer"] == answer(NoLLM(), QUESTION, CLAIM)["answer"] and "R Mehta" in out["answer"]
     assert out["mode"] == "extractive" and out["usage"].output_tokens == 40
     (ex,), usage = explain_lines(fake(BAD_REPLIES[name]), [LINE], CLAUSES)
-    assert ex["text"] == LINE["reason"] and not ex["assisted"] and usage.output_tokens == 40
-    intent, mode, usage = classify_intent("hello there", fake(BAD_REPLIES[name]))
-    assert (intent, mode, usage.output_tokens) == ("doc_qa", "default", 40)
+    assert ex["text"] == LINE["reason"] and not ex["assisted"] and usage.output_tokens == 120             # three tries, each one billed
 
 
 def test_failed_call_falls_back_in_chat():
@@ -80,8 +79,30 @@ def test_explanation_that_is_not_json_uses_the_engine_reason_and_counts_cost():
 def test_good_explanation_and_label_are_used():
     (ex,), _ = explain_lines(fake(good(json.dumps({"lines": [{"n": 0, **SAID}]}))), [LINE], CLAUSES)
     assert ex["assisted"] and ex["text"] == "Capped by the room limit." and ex["quotes"] == ["limited to INR 5,000 per day"]
-    llm = fake(good("policy"))
-    assert classify_intent("hello there", llm)[:2] == ("policy", "llm") and llm.sent[0]["max_tokens"] >= 1024
+
+
+@pytest.mark.parametrize("question,intent", [
+    ("why  this is rejected", "decision"), ("Why was it denied?", "decision"), ("reason for rejection", "decision"), ("who approved this", "decision"), ("can we pay this", "decision"),
+    ("is this claim covered", "decision"), ("why was this partially approved", "decision"), ("what if the room was 4000 per day", "what_if"), ("Why is this flagged?", "fraud_why"),
+    ("why was room rent reduced", "explain_line"), ("what does clause 4.1 say", "policy"), ("is cataract covered", "policy"), ("summarise this claim", "claim_summary"),
+    ("which medicines were prescribed", "prescriptions"), ("who is the treating doctor", "doc_qa"), ("hello there", "doc_qa")])
+def test_the_question_is_understood_without_a_model_call(question, intent):
+    assert classify_intent(question)[0] == intent
+
+
+def full_claim(**said_by_model):
+    return {**CLAIM, "record": "C1 was rejected by Officer agent: ₹0 of ₹20,000 is payable. Reason: within 30 days (clause 3.1)", "clauses": {"3.1": "Illness within 30 days is not payable."}}
+
+
+@pytest.mark.parametrize("reply,mode", [
+    ("Rejected, because the illness began within 30 days [record] [cl. 3.1]", "llm"), ("Rejected under [cl. 9.9]", "extractive"), ("Rejected, no source.", "extractive"),
+    ("It paid 77,777 [record]", "extractive")])
+def test_the_model_may_quote_the_record_and_the_policy_but_must_say_so(reply, mode):
+    llm = fake(good(reply))
+    out = answer(llm, QUESTION, full_claim())
+    assert out["mode"] == mode and "[record - what the system" in llm.sent[0]["messages"][0]["content"]
+    if mode == "llm":
+        assert out["clauses"] == ["3.1"] and out["record"] and "[claim record]" in out["answer"]
 
 
 def test_policy_cross_check_reports_an_incomplete_reply():
@@ -139,12 +160,22 @@ def test_review_says_so_when_there_is_no_model_or_no_answer():
     assert rv["status"] == "unavailable" and out[0]["text"] == LINE["reason"]
 
 
-@pytest.mark.parametrize("pause,calls", [("3", 2), ("600", 1)])
-def test_review_waits_once_for_a_short_rate_limit(monkeypatch, pause, calls):
+@pytest.mark.parametrize("pause,calls", [("30", 4), ("600", 1)])
+def test_review_waits_for_a_rate_limit_to_clear_but_not_for_ever(monkeypatch, pause, calls):
     llm, slept = groq(status=429, headers={"retry-after": pause}), []
     monkeypatch.setattr("app.llm.time.sleep", lambda s: (slept.append(s), setattr(llm, "blocked_until", 0)))
     assert review_claim(llm, [LINE], CLAUSES, {})[1]["status"] == "unavailable"
-    assert len(llm.sent) == calls and len(slept) == calls - 1
+    assert len(llm.sent) == calls and sum(slept) <= 100
+
+
+def test_a_clause_the_model_left_out_is_asked_again_and_a_part_review_does_not_count():
+    first, second = json.dumps({"clauses": [reading("4.1", False, "Within the limit.")]}), json.dumps({"clauses": [reading("3.2", None, "Start date unknown.")]})
+    for replies, status, found in (([first, second], "done", ["3.2", "4.1"]), ([first, first], "unavailable", [])):
+        llm, left = fake(), list(replies)
+        llm.http = httpx.Client(transport=httpx.MockTransport(lambda req: (llm.sent.append(json.loads(req.content)), httpx.Response(200, json=good(left.pop(0))))[1]))
+        _, rv, _ = review_claim(llm, [LINE], WAIT, {}, compare=set())
+        assert (rv["status"], [c["clause"] for c in rv["clauses"]]) == (status, found) and len(llm.sent) == 2
+        assert "only these clauses: 3.2" in llm.sent[1]["messages"][0]["content"]
 
 
 # ------------------------------------------------------------------ Groq

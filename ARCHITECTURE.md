@@ -162,11 +162,13 @@ flowchart TD
     E -->|"follow-up"| M["Claim already in focus"]
     E -->|"nothing matches"| NF["Says it was not found"]
     C & P & N & M --> S{"Does a skill cover it?"}
-    S -->|"status, fields, calculation,<br/>signals, audit, prescription"| R["Answer from the stored record<br/>no model"]
+    S -->|"why this decision, status, fields,<br/>calculation, signals, audit, prescription"| R["Answer from the stored record<br/>no model"]
     S -->|"any other question"| RK["Rank this claim's lines"]
-    RK --> LM["Model answers from<br/>those pages only"]
-    LM --> CK{"Cites a real page, and every<br/>number and name is on it?"}
-    CK -->|yes| A["Answer with page links"]
+    RK --> LM["Model answers from those pages,<br/>the claim record and policy clauses"]
+    LM --> CK{"Cites a real page, clause or the record,<br/>and every number and name is there?"}
+    CK -->|yes| V{"Does it speak of paying<br/>or rejecting?"}
+    V -->|no| A["Answer with its sources"]
+    V -->|yes| RD["The decision on file is shown with it,<br/>or instead of it"]
     CK -->|no| X["Answer dropped:<br/>matching lines, word for word"]
     X -->|"no line matches"| DK["I don't know, and what would help"]
 ```
@@ -175,12 +177,13 @@ flowchart TD
 
 | Job | It is given | Accepted only if | Otherwise |
 |---|---|---|---|
-| Clause review, every claim | clauses 3 to 6, claim facts, bill lines; no name, policy number or hospital | an applied clause is quoted word for word, and all numbers and names are in the input | that reading is dropped; the engine's own reason is shown |
+| Clause review, every claim | clauses 3 to 6, claim facts, bill lines; no name, policy number or hospital | an applied clause is quoted word for word, and all numbers and names are in the input | that clause is asked again; the review counts only when every clause is answered |
 | Find a missed name, date or diagnosis | text of the pages | the quote is on that page with the field's label; dates are read again by code | the field stays unknown |
-| Answer a question on a claim | best-matching pages | a page is cited, and all numbers and names are on the pages given | matching lines are shown, or "I don't know" |
-| Sort a claim-copilot question into one of five kinds | the question | the reply is one of the five | treated as a document question |
+| Answer a question on a claim | best-matching pages, the claim record, the nearest policy clauses | a page, clause or the record is cited, and all numbers and names are in what was given | matching lines are shown, or "I don't know" |
 
 `app/grounding.py` holds the checks. They catch invented numbers, names, quotes and pages. They cannot prove that a sentence made only of true numbers is a fair summary, which is why the page link is always shown and the model never decides.
+
+**Questions about a decision** ("why is this rejected", "who approved it", "can this be paid") are recognised by code in both chats and answered from the stored record by one function (`app/explain.py`): the decision, who made it, the reason, the deductions and the policy wording. The model never gives an opinion on whether a claim should be paid.
 
 ## 7. Decisions
 
@@ -206,6 +209,18 @@ flowchart TD
 ```
 
 **The officer agent** (`rules.why_a_person`) decides an approve or a reject alone only when all of these hold: the core supplied the policy, no signal is open, no fact is missing, the model did not have to find a value, all pages are in English, no document tries to instruct the software, and the clause review ran and agrees with the engine. A rejection also needs the review to confirm the rejecting clause. If anything fails, the claim says why a person is needed.
+
+**No clause review is skipped.** The rules engine applies every clause itself, on every claim. The model's second reading waits up to 100 seconds for a free-tier limit to clear. If the limit lasts longer, the claim is shown as "waiting for the AI model", cannot be decided automatically, and the review is finished later without anyone asking (`graph.finish_review`); then the officer agent may decide it. A person who does not want to wait must write a note.
+
+```mermaid
+flowchart LR
+    A["Amounts fixed by<br/>the rules engine"] --> B["Model reads every<br/>deciding clause"]
+    B --> C{"All clauses answered<br/>and quoted?"}
+    C -->|yes| D["Review done:<br/>agent or person decides"]
+    C -->|"some missing"| B2["Asked again for<br/>those clauses"] --> C
+    C -->|"limit reached or model down"| W["Pending: due time stored<br/>in the database"]
+    W -->|"worker, open screen,<br/>new claim or daily check"| B
+```
 
 An officer confirms with one click, confirms a query with a written note, or overrides with a reason. Any officer can later change any decision, including the agent's; every step is in the audit trail.
 
@@ -264,6 +279,8 @@ Order matters: a claim waits while an earlier claim on the same policy is being 
 flowchart LR
     G["Gold set<br/>20 labelled claims"] --> RE["evals/run_evals.py"]
     P["Stress set<br/>23 blurred, rotated or<br/>tampered variants"] --> ST["evals/stress.py"]
+    J["Rejection set<br/>14 claims around the<br/>waiting-period limits"] --> RJ["evals/reject.py"]
+    RJ --> M
     RE --> M["Field F1, payable error, decisions,<br/>fraud precision and recall,<br/>cost and seconds per step"]
     ST --> M
     M --> REP["evals/reports<br/>shown in the Evaluation tab"]
@@ -279,6 +296,7 @@ flowchart LR
 | Field F1 / decision accuracy | 1.00 / 1.00 (6 approve, 12 partial, 2 query) |
 | Payable amount | exact on all 20 |
 | Fraud signals | precision 1.00, recall 1.00 (2 true, 0 false) |
+| Rejections | 14 of 14: 8 that must be rejected (clauses 3.1, 3.2, 5.2) and 6 just past a limit or exempt that must not. The labelled claims contain no rejection |
 | Stress variants | 23 of 23: blur, rotation, compression, noise, duplicates, changed totals, names, ages and dates |
 | Time per claim | mean 8.2 s, 95% within 10.2 s; Tesseract on a laptop that was also running other tests |
 | Computing cost per claim | ₹0.025 on average, without the language model |
@@ -291,7 +309,7 @@ The gold claims were also used to tune the bill reader, so this guards against r
 |---|---|---|
 | Find a claim by | claim id, policy number or patient name, each on its own | policy number **with** the patient's name or the claim id |
 | Shows | the full record: calculation, signals, audit, documents | status, dates, bill total and the final decision; never signals or the recommendation |
-| Language model | only for free questions about one claim's documents | none: fixed sentences filled with checked values |
+| Language model | only for questions no skill covers | none: fixed sentences filled with checked values |
 | Memory | up to 5 claims in focus, last 8 turns | the claim being filed |
 | Logged | every claim opened, with the officer's name | every submission |
 
@@ -386,7 +404,7 @@ Sizing for the brief: about 1,330 claims and 33,000 pages a day, roughly 55 clai
 | Technique | Effect |
 |---|---|
 | OCR cache keyed by content hash and engine | a repeated page costs nothing; evals and retries are cheap |
-| Remote OCR pages read in parallel (4 at a time, order kept) | a 40-page claim is I/O bound, not serial |
+| Remote OCR pages read in parallel (4 at a time, order kept), started one a second to fit Azure's free tier | no page is refused and made to wait |
 | Re-reads only on disagreement, at most two sizes with Azure | the common claim pays for one read per page |
 | One model call per claim, after the amounts are fixed | the calculation never waits for a model |
 | SOAP session reuse and single-flight login; one `GetPolicy` per claim; decision push is asynchronous through the outbox | the core's 2 to 6 s per call is paid once per claim and never blocks reading |
@@ -405,7 +423,7 @@ Sizing for the brief: about 1,330 claims and 33,000 pages a day, roughly 55 clai
 | Derived data (page images, OCR) expires by TTL and is regenerated on demand | storage tracks live claims, not history |
 | Serverless: pool of 3 connections, prepared statements off for transaction poolers | works behind Neon or Supabase poolers |
 
-**What limits you, in order:** OCR CPU or Azure quota (add workers or raise the tier); PostgreSQL writes (one primary handles thousands of claim updates a second; the only global serialisation point is the audit chain at about 2,000 events a second); object-store bandwidth; beyond about 100M audit rows, partition `audit` by `seq`.
+**What limits you, in order:** OCR CPU (add workers with Tesseract, which is free) or the Azure quota; PostgreSQL writes (one primary handles thousands of claim updates a second; the only global serialisation point is the audit chain at about 2,000 events a second); object-store bandwidth; beyond about 100M audit rows, partition `audit` by `seq`.
 
 **Redis and Kafka are not needed on Vercel**, and no secret has to be set for either.
 
@@ -428,13 +446,14 @@ Sizing for the brief: about 1,330 claims and 33,000 pages a day, roughly 55 clai
 | Failure | Behaviour |
 |---|---|
 | Worker dies mid-claim | lease expires; another worker retakes the job |
-| OCR throttled (HTTP 429) | honour `Retry-After`, bounded retries, then the claim retries with backoff |
+| OCR throttled (HTTP 429) | all pages wait as long as Azure asks, up to 150 s, then the claim retries with backoff |
+| Azure's free monthly pages used up | the claim fails with that message and can be retried; pages already read are kept |
 | Core session expires | renew and retry the same call |
 | Push response lost | `GetClaimStatus` decides whether to resend; the same `RequestId` makes a resend harmless |
 | Core unreachable | claim is held (`query`), banner in the workbench, nothing is approved on a guess |
 | Unreadable page or amount | that fact is unknown; the claim goes to an officer with the page highlighted |
 | Serverless request killed | the 330 s lease expires; the next request, visit or daily check continues |
-| Language model down, rate-limited or not grounded | the claim completes with the engine's own reasons, says its clauses were not reviewed, and waits for a person |
+| Language model down, rate-limited or not grounded | the claim completes with the engine's own reasons, waits for a person, and its review is finished automatically later |
 | Database migration on many replicas | serialised by an advisory lock |
 
 ## 18. Modules
@@ -454,6 +473,7 @@ Sizing for the brief: about 1,330 claims and 33,000 pages a day, roughly 55 clai
 | `llm.py` | Groq, Anthropic or any OpenAI-compatible service; clause review; `NoLLM` for tests |
 | `grounding.py`, `retrieval.py`, `needs.py` | ranking of document lines, checks on model answers, name and policy lookup, what to ask when a fact is missing |
 | `injection.py` | finds, removes and fences text that tries to instruct the software |
+| `explain.py` | why a claim was decided as it was, for both chats |
 | `agents.py` | the "agents at work" view, built from the claim's record |
 | `office.py` | Word, Excel and text files to PDF without LibreOffice |
 | `main.py`, `static/`, `api/index.py` | API, workbench, Vercel entry point |

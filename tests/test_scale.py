@@ -133,7 +133,7 @@ def test_concurrent_audit_writers_keep_one_linear_chain(repo):
 def test_migrations_are_idempotent(db_target, tmp_path):
     Repo(db_target, LocalStore(tmp_path / "b")).close()
     r = Repo(db_target, LocalStore(tmp_path / "b"))
-    assert [x["version"] for x in r._q("SELECT version FROM schema_version")] == [1, 2, 3, 4, 5, 6, 7]
+    assert [x["version"] for x in r._q("SELECT version FROM schema_version")] == [1, 2, 3, 4, 5, 6, 7, 8]
     r.close()
 
 

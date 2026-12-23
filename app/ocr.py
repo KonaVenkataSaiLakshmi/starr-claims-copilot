@@ -15,6 +15,8 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
+import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -48,12 +50,37 @@ class OcrPage:
 
 
 os.environ.setdefault("OMP_THREAD_LIMIT", "1")      # one thread per page: several pages are read at once, and Tesseract's own threads then slow each other down
-ENGINE = {"name": "tesseract", "endpoint": "", "key": "", "api": "2024-11-30"}
+ENGINE = {"name": "tesseract", "endpoint": "", "key": "", "api": "2024-11-30", "tps": 1.0}
+
+
+class Pace:
+    """Keeps this process within Azure's limits, which are per second and separate for sending pages (POST) and asking for results
+    (GET). The free tier allows one of each. Going over is answered with 429 and a pause, which costs far more than waiting a turn."""
+
+    def __init__(self):
+        self.lock, self.free_at = threading.Lock(), {"post": 0.0, "get": 0.0}
+
+    def turn(self, kind: str, sleep) -> None:
+        with self.lock:
+            now = time.monotonic()
+            at = max(now, self.free_at[kind])
+            self.free_at[kind] = at + 1.05 / ENGINE["tps"]
+        if at > now:
+            sleep(at - now)
+
+    def hold(self, kind: str, seconds: float) -> None:
+        """Azure said wait: every page waits, not only the one that was told."""
+        with self.lock:
+            self.free_at[kind] = max(self.free_at[kind], time.monotonic() + seconds)
+
+
+PACE = Pace()
+AZURE_WAIT_S = 150.0                                                  # give up on a page after this long; the queue then retries the claim
 
 
 def configure(settings) -> None:
     """Select the OCR engine from settings (called when the application context is built)."""
-    ENGINE.update(name=settings.ocr_engine, endpoint=settings.azure_di_endpoint, key=settings.azure_di_key, api=settings.azure_di_api_version)
+    ENGINE.update(name=settings.ocr_engine, endpoint=settings.azure_di_endpoint, key=settings.azure_di_key, api=settings.azure_di_api_version, tps=max(0.1, settings.azure_di_tps))
 
 
 def _local_reread() -> bool:
@@ -265,42 +292,61 @@ def _join_rows(pieces: list[OcrLine], tilt: float) -> list[OcrLine]:
     return out                                                         # already top to bottom
 
 
-def _azure_read(image: Path, img_w: int, http=None, sleep=None) -> list[OcrLine]:
-    import time as _t
+_HTTP = {"client": None}
 
+
+def _azure_read(image: Path, img_w: int, http=None, sleep=None) -> list[OcrLine]:
     import httpx
-    sleep = sleep or _t.sleep
+    sleep = sleep or time.sleep
     ep, key = ENGINE["endpoint"], ENGINE["key"]
     if not (ep and key):
         raise RuntimeError("OCR_ENGINE=azure needs AZURE_DI_ENDPOINT and AZURE_DI_KEY")
-    http = http or httpx.Client(timeout=60)
+    if http is None:                                                  # one client: later pages reuse its connection
+        http = _HTTP["client"] = _HTTP["client"] or httpx.Client(timeout=60)
     url = f"{ep}/documentintelligence/documentModels/prebuilt-read:analyze?api-version={ENGINE['api']}"
     body, ctype = _azure_prepare(image)
     hdr = {"Ocp-Apim-Subscription-Key": key, "Content-Type": ctype}
-    op = None
-    for attempt in range(5):                                          # free tier: 20 calls a minute -> 429 with Retry-After
+    waited = 0.0
+
+    def pause(r, kind: str, default: float) -> None:
+        nonlocal waited
+        try:
+            s = float(r.headers.get("retry-after") or default)
+        except ValueError:
+            s = default
+        waited += s
+        if waited > AZURE_WAIT_S:
+            raise RuntimeError(f"azure OCR busy or its free monthly pages are used up: asked to wait {s:.0f} s. {r.text[:200]}")
+        PACE.hold(kind, s)
+        sleep(s)
+
+    op, attempt = None, 0
+    while op is None:
+        PACE.turn("post", sleep)
         r = http.post(url, content=body, headers=hdr)
         if r.status_code == 202:
             op = r.headers.get("operation-location")
-            break
-        if r.status_code in (408, 429, 500, 502, 503, 504):
-            sleep(min(20.0, float(r.headers.get("retry-after", 0) or 2 ** attempt)))
-            continue
-        raise RuntimeError(f"azure OCR rejected the page: HTTP {r.status_code} {r.text[:200]}")
-    if not op:
-        raise RuntimeError("azure OCR busy: no operation accepted after retries")
+            if not op:
+                raise RuntimeError("azure OCR accepted the page but gave no address for the result")
+        elif r.status_code in (408, 429, 500, 502, 503, 504):
+            pause(r, "post", 2.0 ** min(attempt, 4))
+            attempt += 1
+        else:
+            raise RuntimeError(f"azure OCR rejected the page: HTTP {r.status_code} {r.text[:200]}")
+    sleep(1.5)                                                        # a page takes a second or two: asking sooner only uses up a turn
     for _ in range(60):
+        PACE.turn("get", sleep)
         g = http.get(op, headers={"Ocp-Apim-Subscription-Key": key})
-        if g.status_code == 429:
-            sleep(2)
+        if g.status_code in (408, 429, 500, 502, 503, 504):
+            pause(g, "get", 2.0)
             continue
         j = g.json()
         st = (j.get("status") or "").lower()
         if st == "succeeded":
             return parse_azure(j, img_w)
-        if st == "failed":
-            raise RuntimeError(f"azure OCR failed: {str(j.get('error'))[:200]}")
-        sleep(1)
+        if st not in ("running", "notstarted"):
+            raise RuntimeError(f"azure OCR failed: {str(j.get('error') or j)[:200]}")
+        sleep(2)                                                      # Microsoft asks for no more than one check per page every 2 s
     raise RuntimeError("azure OCR timed out")
 
 

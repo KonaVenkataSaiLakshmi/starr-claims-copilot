@@ -22,7 +22,9 @@ from . import skills_builtin  # noqa: F401  (registers the built-ins)
 MAX_FOCUS, MAX_TURNS, MAX_DISCUSSED, MAX_LOG = 5, 8, 12, 100
 CLAIM_ID = re.compile(r"(?<![\w-])(?=[\w-]*\d)[A-Za-z][\w-]{1,39}(?![\w-])")      # any id with a digit: CLM031, CLM-20261223-2856C3, WEB-…, MINE-1
 STOP = set("""a an the and or of for on in at to is are was were be been about show me give get find pull open see tell what whats which who whom how why when
-where does do did has have had his her their him them she he it its this that these those same also again another please can could would should
+where does do did has have had his her their him them she he it its this that these those same also again another rejection rejected reject denial denied deny approval approved approve refused refusal declined decision decided reason reasons why partial query queried
+admitted admission discharged discharge diagnosis treatment treated hospital hospitals doctor stay days amount amounts payment paid pay payable room rent bill bills
+covered coverage eligible outcome verdict recommendation officer agent please can could would should
 report reports audit audits receipt receipts document documents file files claim claims fraud flag flags signal signals confidence policy clause
 calculation calculations payable deduction deductions summary status history trail details detail patient patients member latest recent oldest newest
 last first second third next previous one ones all any only just more less ok okay yes no thanks thank mr mrs ms shri smt dr and's""".split())

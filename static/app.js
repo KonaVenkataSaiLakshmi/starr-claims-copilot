@@ -83,8 +83,8 @@ const QUEUES = [
   ["all", "All", "Every claim, newest first."]];
 const QPAGE = 50;
 async function queueView(v) {
-  const { counts, rows, total } = await load(v, `/api/queue?view=${qView}&limit=${QPAGE}&offset=${qOffset}&q=${encodeURIComponent(qFind)}`);
-  if (counts.processing && !v.peek) runWaiting();
+  const { counts, rows, total, review_due } = await load(v, `/api/queue?view=${qView}&limit=${QPAGE}&offset=${qOffset}&q=${encodeURIComponent(qFind)}`);
+  if ((counts.processing || review_due) && !v.peek) runWaiting();
   const t = h("table", {}, h("thead", {}, h("tr", {}, ...["Claim", "Patient", "Lane", "Decision", "Payable", "Billed", "Signals", "Status", "Machine time"].map((x, i) => h("th", { class: i === 4 || i === 5 ? "num" : "" }, x)))),
     h("tbody", {}, rows.map(r => h("tr", { class: "click", onmouseenter: () => { clearTimeout(hoverTimer); hoverTimer = setTimeout(() => ahead(claimPath(r.claim_id)), 120); }, onmouseleave: () => clearTimeout(hoverTimer), onclick: () => { openId = r.claim_id; render(); } },
       h("td", {}, r.claim_id, r.legal_hold ? h("span", { class: "chip", title: "legal hold" }, "hold") : ""), h("td", {}, r.patient || "-"), h("td", {}, badge(r.lane)),
@@ -159,11 +159,16 @@ async function analyticsView(v) {
         h("div", { class: "card" }, h("h3", {}, "Mean seconds per step"), barChart(steps, { fmt: x => x + " s" })))));
 }
 async function evalsView(v) {
-  const e = await load(v, "/api/evals"), g = e.gold && e.gold.summary, st = e.stress;
+  const e = await load(v, "/api/evals"), g = e.gold && e.gold.summary, st = e.stress, rj = e.reject;
   if (!g) return v.replaceChildren(h("p", { class: "muted" }, "Run python evals/run_evals.py to produce a report."));
   const pe = g.payable_abs_error_inr, ff = g.fraud_flags;
-  const conf = h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Gold ↓ / predicted →"), ...["approve", "partial", "reject", "query"].map(x => h("th", { class: "num" }, x)))),
-    h("tbody", {}, Object.entries(g.decision_confusion).map(([gold, row]) => h("tr", {}, h("td", {}, badge(gold)), ...["approve", "partial", "reject", "query"].map(x => h("td", { class: "num" }, row[x] || "·"))))));
+  const kinds = ["approve", "partial", "reject", "query"], total = row => Object.values(row || {}).reduce((a, b) => a + b, 0);
+  const matrix = m => h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Expected ↓ / given →"), ...kinds.map(x => h("th", { class: "num" }, x)), h("th", { class: "num" }, "cases"))),
+    h("tbody", {}, kinds.map(k => h("tr", {}, h("td", {}, badge(k)), ...kinds.map(x => h("td", { class: "num" }, (m[k] || {})[x] || "·")), h("td", { class: "num muted" }, total(m[k]))))));
+  const rejects = rj ? h("div", { class: "card", id: "reject-eval" }, h("h3", {}, `Rejection test: ${rj.passed} of ${rj.cases} correct`),
+    h("p", { class: "hint" }, "Real scanned claims with a chosen policy start date or a rewritten diagnosis. The expected answer comes from the policy wording. Cases just past a limit, and accidents, must not be rejected."),
+    h("div", { class: "grid" }, h("div", {}, matrix(rj.confusion)), h("table", {}, h("thead", {}, h("tr", {}, ["Case", "Claim", "Clause", "Expected", "Given", "₹", ""].map((x, i) => h("th", { class: i === 5 ? "num" : "" }, x)))),
+      h("tbody", {}, rj.results.map(r => h("tr", { title: r.reason }, h("td", {}, r.group), h("td", {}, r.claim_id), h("td", {}, r.clause || "-"), h("td", {}, badge(r.expected)), h("td", {}, badge(r.decision)), h("td", { class: "num" }, inr(r.payable)), h("td", {}, r.ok ? "✓" : h("span", { class: "flag" }, "miss")))))))) : "";
   const claims = e.gold.claims.filter(c => "ok" in c);
   const table = h("table", {}, h("thead", {}, h("tr", {}, ["Claim", "Gold", "Got", "Gold ₹", "Got ₹", "Error", ""].map((x, i) => h("th", { class: i > 2 && i < 6 ? "num" : "" }, x)))),
     h("tbody", {}, claims.map(c => h("tr", {}, h("td", {}, c.claim_id), h("td", {}, badge(c.gold_decision)), h("td", {}, badge(c.decision)), h("td", { class: "num" }, inr(c.gold_payable)), h("td", { class: "num" }, inr(c.payable)), h("td", { class: "num" }, inr(c.payable_error)), h("td", {}, c.ok ? "✓" : h("span", { class: "flag" }, "miss"))))));
@@ -175,12 +180,12 @@ async function evalsView(v) {
     st ? h("div", { class: "card" }, h("h3", {}, `Stress test: ${st.passed} of ${st.claims} fully correct`), h("p", { class: "hint" }, "Gold claims with blur, skew, JPEG damage and sensor noise, plus planted duplicates and tampered totals."),
       barChart(Object.entries(st.groups).map(([k, [p, n]]) => ({ label: k, value: p / n, color: p === n ? "#2a9d5c" : "#e0912b" })), { fmt: x => pct(x) }),
       h("table", {}, h("thead", {}, h("tr", {}, ["Signal", "Caught", "Missed", "False alarms"].map((x, i) => h("th", { class: i ? "num" : "" }, x)))), h("tbody", {}, Object.entries(st.fraudByFlag).map(([k, o]) => h("tr", {}, h("td", {}, k.replace(/_/g, " ")), h("td", { class: "num" }, o.caught), h("td", { class: "num" }, o.missed), h("td", { class: "num" }, o.falseAlarms)))))) : "",
-    h("div", { class: "grid" }, h("div", { class: "card" }, h("h3", {}, "Decision confusion matrix"), conf), h("div", { class: "card" }, h("h3", {}, "Mean seconds per step"), barChart(Object.entries(g.latency_s_per_step).map(([k, o]) => ({ label: k.replace(/_s$/, ""), value: o.mean, color: "#7a8bff" })), { fmt: x => x + " s" }))),
-    h("div", { class: "card" }, h("h3", {}, "Gold claims"), table));
+    h("div", { class: "grid" }, h("div", { class: "card" }, h("h3", {}, "Decision confusion matrix"), matrix(g.decision_confusion), total(g.decision_confusion.reject) ? "" : h("p", { class: "hint" }, "The 20 labelled claims contain no rejection. Rejections are measured in the test below.")), h("div", { class: "card" }, h("h3", {}, "Mean seconds per step"), barChart(Object.entries(g.latency_s_per_step).map(([k, o]) => ({ label: k.replace(/_s$/, ""), value: o.mean, color: "#7a8bff" })), { fmt: x => x + " s" }))),
+    rejects, h("div", { class: "card" }, h("h3", {}, "Gold claims"), table));
 }
 // What the AI model read in the policy for this claim. It never sets an amount; a disagreement is for the officer to check.
 function clauseReview(rv) {
-  const why = { not_configured: "No AI model is set up, so the clauses were not reviewed.", no_policy: "The policy plan is unknown, so there were no clauses to review.", unavailable: "The AI model did not give an answer that could be checked. The reasons above are the rules engine's own. Retry the claim to run the review again." };
+  const why = { not_configured: "No AI model is set up, so the clauses were not reviewed.", no_policy: "The policy plan is unknown, so there were no clauses to review.", pending: "Waiting for the AI model, which has reached its limit for now. The review is finished automatically; until then a person decides.", unavailable: "The AI model did not give an answer that could be checked. The reasons above are the rules engine's own. Retry the claim to run the review again." };
   const title = h("h3", { class: "muted", style: "font-size:13px;text-transform:uppercase;margin-top:12px" }, "Clause review by the AI model");
   if (!rv || rv.status !== "done") return h("div", { id: "clause-review" }, title, h("p", {}, mark("ask", "small"), " ", rv ? why[rv.status] : "This claim was processed before clause review was added."));
   const row = c => h("details", { class: "ded" }, h("summary", {}, h("span", { class: "chip" }, "cl. " + c.clause), h("span", {}, c.why), h("span", { style: "margin-left:auto;white-space:nowrap" }, c.applies == null ? "Not enough facts" : c.applies ? "Cuts this claim" : "No effect", " ", c.agrees == null ? "" : mark(c.agrees ? "ok" : "ask", "small"))),
@@ -208,7 +213,7 @@ async function claimView(v, id) {
   const old = seen.get(claimPath(id));
   if (old && old.status === "ready") drawClaim(v, id, old);
   const c = await load(v, claimPath(id));
-  if (unfinished(c)) runWaiting();
+  if (unfinished(c) || ((c.result || {}).clause_review || {}).status === "pending") runWaiting();
   // Nothing new: leave the page alone, the officer may already be reading or typing in it.
   if (!old || old.status !== "ready" || JSON.stringify(old) !== JSON.stringify(c)) drawClaim(v, id, c);
 }
@@ -239,7 +244,7 @@ function drawClaim(v, id, c) {
   const flags = res.flags.length ? res.flags.map(f => h("div", { class: "card" }, h("span", { class: "flag" }, f.code), " ", f.detail, " ", (f.evidence || []).slice(0, 4).map(e => link(e)))) : [h("p", { class: "muted" }, "No fraud or quality signals.")];
   const audit = h("div", { class: "audit" }, c.audit.map(a => h("details", { class: "jt-node", style: "margin:2px 0" }, h("summary", {}, h("b", {}, a.action), " · ", a.actor, " · ", new Date(a.ts * 1000).toLocaleString()), jsonTree(a.detail, { open: 1 }))));
   const chatlog = h("div", { class: "chat" }), q = h("input", { placeholder: "Ask about this claim…", style: "flex:1" });
-  const ask = async () => { const text = q.value.trim(); if (!text) return; q.value = ""; chatlog.append(h("div", { class: "msg q" }, text)); try { const r = await api(`/api/claims/${encodeURIComponent(id)}/chat`, { method: "POST", body: JSON.stringify({ question: text }) }); chatlog.append(h("div", { class: "msg a" }, r.answer, h("div", { class: "hint" }, `intent: ${r.intent} (${r.router} router) · ${(r.citations || []).map(x => x.clause ? "cl. " + x.clause : x.page != null ? "p." + x.page : "").filter(Boolean).join(", ")}`))); } catch (e) { chatlog.append(h("div", { class: "msg a flag" }, e.message)); } chatlog.scrollTop = 1e9; };
+  const ask = async () => { const text = q.value.trim(); if (!text) return; q.value = ""; chatlog.append(h("div", { class: "msg q" }, text)); try { const r = await api(`/api/claims/${encodeURIComponent(id)}/chat`, { method: "POST", body: JSON.stringify({ question: text }) }); chatlog.append(h("div", { class: "msg a" }, r.answer, h("div", { class: "hint" }, `understood as: ${r.intent.replace(/_/g, " ")} (${r.router}) · ${(r.citations || []).map(x => x.clause ? "cl. " + x.clause : x.page != null ? "p." + x.page : "").filter(Boolean).join(", ")}`))); } catch (e) { chatlog.append(h("div", { class: "msg a flag" }, e.message)); } chatlog.scrollTop = 1e9; };
   q.addEventListener("keydown", e => e.key === "Enter" && ask());
   const oc = res.outcome || { label: (res.payable_amount <= 0 ? "reject" : res.payable_amount >= (res.fields.total_billed || 0) ? "full" : "partial"), billed: res.fields.total_billed || 0, payable: res.payable_amount, deducted: (res.fields.total_billed || 0) - res.payable_amount, held: res.decision === "query", hold_reasons: [] };
   const byClause = {}; res.ledger.forEach(l => { const cut = l.billed - l.payable; if (cut > 0.005) (l.clauses.length ? l.clauses : ["-"]).forEach(cl => { const e = byClause[cl] = byClause[cl] || { cut: 0, lines: [] }; e.cut += cut / (l.clauses.length || 1); e.lines.push(l); }); });

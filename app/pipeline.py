@@ -8,6 +8,7 @@ Every step records its wall time (G1 latency per step) and the run records a cos
 from __future__ import annotations
 
 import json
+import logging
 import re
 import threading
 import time
@@ -26,6 +27,7 @@ from .policy import Policy, load_policies, plan_key
 from .rules import load_all_configs, Member, adjudicate, decide, load_config, parse_iso
 from .soap import CoreClient, CoreError
 
+log = logging.getLogger("starr.pipeline")
 COST_INR_PER_SEC = 0.003            # ~INR 11 per vCPU-hour of local OCR compute (override with COST_INR_PER_CPU_SEC)
 
 
@@ -141,6 +143,15 @@ def process_claim(ctx: Context, claim_id: str) -> dict:
         shutil.rmtree(scratch, ignore_errors=True)
 
 
+def _finish_review(ctx: Context) -> bool:
+    from .graph import finish_review
+    try:
+        return finish_review(ctx)
+    except Exception:                                          # its lease runs out and it is tried again
+        log.exception("a clause review could not be finished")
+        return False
+
+
 class Worker:
     def __init__(self, ctx: Context, threads: int | None = None):
         self.ctx = ctx
@@ -182,10 +193,12 @@ class Worker:
             t.join(max(0.1, end - time.time()))
 
     def _loop(self) -> None:
-        repo = self.ctx.repo
+        repo, next_look = self.ctx.repo, 0.0
         while not self._stop.is_set():
             row = repo.lease_next()
             if not row:
+                if time.time() >= next_look:                 # nothing new: finish clause reviews the model could not answer before
+                    next_look = time.time() + (0 if _finish_review(self.ctx) else 5)
                 time.sleep(0.4)
                 continue
             cid = row["claim_id"]
@@ -227,4 +240,6 @@ def drive(ctx: Context, budget_s: float, target: str | None = None) -> int:
             outcome = repo.retry_or_fail(cid, f"{type(e).__name__}: {e}", ctx.settings.max_attempts)
             repo.audit(cid, "system", f"processing.{outcome}", {"error": f"{type(e).__name__}: {e}"[:300]})
         n += 1
+    while not target and time.time() < end and not repo.queue_depth() and _finish_review(ctx):
+        pass                                                   # nobody is waiting: finish clause reviews that are due
     return n

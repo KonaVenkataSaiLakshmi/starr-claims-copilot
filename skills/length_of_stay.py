@@ -4,7 +4,7 @@ from datetime import date
 from app.skills import SkillResult, skill
 
 
-@skill("length_of_stay", "How many days the patient was in hospital (from the read admission/discharge dates)", [r"\b(length of stay|how long (was|did)|days (in|admitted)|stay)\b"], priority=20)
+@skill("length_of_stay", "How many days the patient was in hospital (from the read admission/discharge dates)", [r"\b(length of stay|how long (was|did)|days (in|admitted)|how many (days|nights)|stay)\b"], priority=20)
 def length_of_stay(sc):
     r = sc.report(sc.claim_id)
     f = {x["key"]: x for x in r.get("fields", [])}
