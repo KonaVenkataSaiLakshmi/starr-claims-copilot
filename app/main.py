@@ -970,6 +970,19 @@ def create_app(settings: Settings | None = None, ctx: Context | None = None, sta
 
         app.mount("/static", Stamped(directory=static), name="static")
 
+        # Asked for by name, whatever the page links to: Safari does this, and FastAPI's own /docs page links elsewhere.
+        def picture(name: str, kind: str) -> Response:
+            return Response((static / name).read_bytes(), media_type=kind, headers={"Cache-Control": "public, max-age=86400"})
+
+        @app.get("/favicon.ico", include_in_schema=False)
+        def favicon():
+            return picture("favicon.ico", "image/x-icon")
+
+        @app.get("/apple-touch-icon.png", include_in_schema=False)
+        @app.get("/apple-touch-icon-precomposed.png", include_in_schema=False)
+        def touch_icon():
+            return picture("apple-touch-icon.png", "image/png")
+
         @app.get("/")
         def index():
             return page("index.html")

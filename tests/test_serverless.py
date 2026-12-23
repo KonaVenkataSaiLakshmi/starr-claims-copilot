@@ -327,3 +327,6 @@ def test_pages_show_the_logo(tmp_path, monkeypatch):
         html = c.get(page).text
         icons = re.findall(r'"(/static/(?:logo|favicon|apple)[^"]+)"', html)
         assert len(icons) == 4 and all("?v=" in i and c.get(i).status_code == 200 for i in icons), page
+    for icon in ("/favicon.ico", "/apple-touch-icon.png", "/apple-touch-icon-precomposed.png"):     # Safari asks for these itself
+        r = c.get(icon)
+        assert r.status_code == 200 and r.headers["content-type"].startswith("image/") and r.content, icon
