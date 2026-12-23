@@ -269,6 +269,27 @@ def test_automatic_decisions_are_decided_counted_apart_and_can_be_overridden(cli
     assert client.get("/api/metrics").json()["officer_decided"] == 1
 
 
+def _pack():
+    line = lambda label, b, p, c: {"label": label, "billed": b, "payable": p, "clauses": c, "reason": "r"}
+    return {"calculation": {"billed": 51950.0, "ledger": [line("Pharmacy", 5300.0, 5300.0, []), line("Room rent", 46000.0, 46000.0, []), line("Diet charges for attendant", 400.0, 0.0, ["5.1"]), line("Gloves", 250.0, 0.0, ["5.1"])]},
+            "recommendation": {"payable": 51300.0}}
+
+
+@pytest.mark.parametrize("question,has", [
+    ("what's 650?", ["₹650 is the part of the bill that is not payable", "Diet charges for attendant: ₹400 [cl. 5.1]", "Gloves: ₹250 [cl. 5.1]"]), ("2hat's 650?", ["not payable"]),
+    ("why is ₹650 less", ["Gloves"]), ("250", ["billed for Gloves", "payable ₹0", "[cl. 5.1]"]), ("what is 51,300", ["amount payable"]), ("51950?", ["total billed"]), ("what is the 5300 charge", ["billed for Pharmacy"])])
+def test_an_amount_named_without_words_is_explained_from_the_calculation(question, has):
+    from app.explain import amount
+    text, _ = amount(_pack(), question)
+    assert all(h in text for h in has), text
+
+
+@pytest.mark.parametrize("question", ["what's 777?", "who prescribed 650 mg paracetamol", "which medicine costs 400", "is the patient 52", "what does clause 5.1 say", "hello"])
+def test_other_questions_with_numbers_are_left_to_the_model(question):
+    from app.explain import amount
+    assert amount(_pack(), question) is None
+
+
 PAYS = {"approve": 100, "partial": 50, "reject": 0, "query": 50}
 
 

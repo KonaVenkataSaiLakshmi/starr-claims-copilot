@@ -1,6 +1,8 @@
 # Changelog
 
 ## Test hook, claimant page, previews (24 Dec)
+- **"What's 650?"** and other bare amounts are explained from the calculation: what the amount is, the bill lines behind it and the clause. The AI model now also sees the total not payable.
+- The Copilot says correctly whether the AI model or a word search looked for an answer that was not found.
 - **Fixed: claims sent with `"network": false` were refused with a 400.** The hook read the field as "the files are on this machine"; it means the hospital is not a network hospital (policy clause 1.2). Links are now always downloaded, and the value is stored with the claim (migration 10).
 - **Rules**: a co-pay rule can now depend on the network hospital (`when: {network: false}`). No such rule is switched on, because the policy wordings have none. If a rule needs it and nobody said, a person is asked.
 - **Claimant page**: the officer mode is gone. A browser used in the workbench before could switch it to the officer's answers.

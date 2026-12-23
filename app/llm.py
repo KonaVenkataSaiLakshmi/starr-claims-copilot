@@ -427,7 +427,7 @@ def extractive_answer(question: str, pages: list[dict], usage: Usage, min_match:
 
 def unknown_answer(pages: list[dict], usage: Usage) -> dict:
     have = ", ".join(dict.fromkeys(f"{p['type']} (p.{p['page']})" for p in pages)) or "no readable pages"
-    text = (f"I don't know. I looked through this claim's documents and could not find that: {have}.\n"
+    text = (f"I don't know. I looked through this claim's documents and could not find that: {have}. It is not in the calculation or the policy clauses I checked either.\n"
             "Can you tell me which document should show it, use the words printed on it, or upload the missing document?")
     return {"answer": text, "citations": [], "grounded": True, "mode": "unknown", "usage": usage}
 
@@ -483,7 +483,7 @@ def answer(llm: LLM, question: str, claim_ctx: dict) -> dict:
         return _without_model(extractive_answer(question, pages, e.usage if isinstance(e, IncompleteReply) else Usage(), least), why)
     text = _cites(text)
     if NOT_FOUND in text:
-        return unknown_answer(pages, usage)
+        return unknown_answer(pages, usage) | {"asked_model": True}
     if not re.search(r"\[(p\.\d|cl\. \d|record\])", text):
         text = _find_source(text, question, chosen)
     cited = sorted({int(n) for n in re.findall(r"\[p\.\s*(\d+)\]", text)})

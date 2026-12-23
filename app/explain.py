@@ -8,6 +8,7 @@ import re
 import time
 
 from . import needs
+from .grounding import _numbers, words
 
 DONE = {"approve": "approved", "partial": "approved in part", "reject": "rejected", "query": "sent back as a query"}
 WORD = {"approve": "Approve", "partial": "Partial", "reject": "Reject", "query": "Query (a person must check it first)"}
@@ -73,6 +74,7 @@ def record(r: dict, result: dict) -> str:
     rec, cal = r["recommendation"], r["calculation"]
     lines = [headline(r), f"Recommended by the rules engine: {rec['decision']}, payable {rec['payable']} of {cal['billed']}. Reason: {rec['reason']}",
              f"Plan: {cal['plan']}. Claim type: {cal['claim_type']}. Age at admission: {cal['age_at_admission']}. Member data from: {cal['member_source']}."]
+    lines.append(f"Not payable in total (the gap between billed and payable): {round((cal['billed'] or 0) - rec['payable'], 2):g}.")
     lines += [f"Line: {ln['label']}, billed {ln['billed']}, payable {ln['payable']}" + (f", clause {', '.join(ln['clauses'])}" if ln["clauses"] else "") for ln in cal["ledger"]]
     lines += [f"Signal: {s['code']}: {s['detail']}" for s in r["signals"]] or ["Signals: none."]
     if result.get("person_needed"):
@@ -80,14 +82,51 @@ def record(r: dict, result: dict) -> str:
     return "\n".join(lines)
 
 
+_ABOUT_MONEY = words("amount amounts rupee rupees inr total sum number figure value gap difference deducted deduction cut missing less paid payable billed charge charges bill mean means")
+
+
+def amount(r: dict, question: str) -> tuple[str, list[str]] | None:
+    """"What's 650?": an amount of this claim named without saying which. -> (what it is, clauses), or None when the question is about
+    something else or the amount is not one of the claim's. Only looked up in the calculation, so nothing can be made up."""
+    cal, rec = r["calculation"], r["recommendation"]
+    asked = {n for n in _numbers(question) if n >= 1}
+    if not asked or not cal["billed"] or len(words(question) - _ABOUT_MONEY) > 1:              # one odd word may be a typing slip
+        return None
+    same = lambda a, n: a is not None and abs(a - n) < 0.5
+    paid, gap = rec["payable"], cal["billed"] - rec["payable"]
+    out, clauses = [], []
+
+    def row(ln: dict) -> str:
+        clauses.extend(c for c in ln["clauses"] if c not in clauses)
+        return "".join(f" [cl. {c}]" for c in ln["clauses"])
+
+    for n in sorted(asked):
+        if same(gap, n):
+            out.append(f"{inr(gap)} is the part of the bill that is not payable: billed {inr(cal['billed'])}, payable {inr(paid)}. It is made up of:")
+            out += [f"• {ln['label']}: {inr(ln['billed'] - ln['payable'])}" + row(ln) for ln in cal["ledger"] if ln["billed"] - ln["payable"] >= 0.5]
+        elif same(cal["billed"], n):
+            out.append(f"{inr(n)} is the total billed. Payable: {inr(paid)}.")
+        elif same(paid, n):
+            out.append(f"{inr(n)} is the amount payable, out of {inr(cal['billed'])} billed.")
+        else:
+            for ln in cal["ledger"]:
+                cut = ln["billed"] - ln["payable"]
+                what = "billed for" if same(ln["billed"], n) else "payable for" if same(ln["payable"], n) else "deducted from" if same(cut, n) else None
+                if what:
+                    out.append(f"{inr(n)} is the amount {what} {ln['label']}: billed {inr(ln['billed'])}, payable {inr(ln['payable'])}." + (row(ln) if cut >= 0.5 else ""))
+    return ("\n".join(out), clauses) if out else None
+
+
 def ask(ctx, claim_id: str, question: str, r: dict | None = None) -> dict:
     """A question no fixed answer covers: from the claim's pages, its record and the policy wording, or "I don't know"."""
     import json
 
     from .grounding import rank
-    from .llm import answer
+    from .llm import Usage, answer
     from .report import build_report
     r = r or build_report(ctx, claim_id)
+    if found := amount(r, question):
+        return {"answer": found[0], "citations": [], "clauses": found[1], "record": True, "grounded": True, "mode": "record", "usage": Usage()}
     result, a = json.loads(ctx.repo.get_claim(claim_id)["result"]), ctx.repo.get_analysis(claim_id)
     pol = ctx.policies.get(result.get("plan") or "")
     ids = list(pol.clauses) if pol else []

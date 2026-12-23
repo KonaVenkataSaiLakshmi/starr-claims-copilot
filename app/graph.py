@@ -531,7 +531,7 @@ def build_copilot_graph(ctx):
         load(s["claim_id"])
         out = ask(ctx, s["claim_id"], s["question"])
         return {"answer": out["answer"], "citations": [{"page": c} for c in out["citations"]] + [{"clause": c} for c in out.get("clauses") or []],
-                "cost_inr": s.get("cost_inr", 0) + out["usage"].cost_inr(*ctx.llm.inr_per_mtok), "detail": {"mode": out["mode"], "grounded": out["grounded"], "note": out.get("note")}}
+                "cost_inr": s.get("cost_inr", 0) + out["usage"].cost_inr(*ctx.llm.inr_per_mtok), "detail": {"mode": out["mode"], "grounded": out["grounded"], "note": out.get("note"), "asked_model": out.get("asked_model", False)}}
 
     def respond(s: CopilotState) -> CopilotState:
         return {"answer": s["answer"]}
