@@ -5,6 +5,8 @@
 - **Rules**: a co-pay rule can now depend on the network hospital (`when: {network: false}`). No such rule is switched on, because the policy wordings have none. If a rule needs it and nobody said, a person is asked.
 - **Claimant page**: the officer mode is gone. A browser used in the workbench before could switch it to the officer's answers.
 - **Officer chatbot**: answers about a claim's documents show a picture of every page, with a larger preview, instead of raw addresses.
+- **Fixed: overriding to "reject" was refused** because the amount stayed at the recommended value. The amount now follows the choice (reject pays 0), the button names the decision it will save, and a missing reason is said clearly.
+- **Pressing a decision button twice** records it once. The buttons wait while the policy core answers.
 
 ## Two chatbots, and support tickets (23 Dec)
 - **Claimant chatbot** shares only the status of a claim. Amounts, dates, reasons and what was read from the documents are no longer shown there. The reply is a Pydantic model that refuses any extra field.

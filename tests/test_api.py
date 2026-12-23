@@ -84,6 +84,9 @@ def test_officer_rules(client):
     assert client.post("/api/claims/CLM032/decision", json={"action": "override", "decision": "reject", "payable_amount": 0, "reason": "dup"}, headers=h).status_code == 400
     ok = client.post("/api/claims/CLM032/decision", headers=h, json={"action": "override", "decision": "reject", "payable_amount": 0, "reason": "Duplicate of CLM004, confirmed"})
     assert ok.status_code == 200 and ok.json()["overridden"]
+    again = client.post("/api/claims/CLM032/decision", headers=h, json={"action": "override", "decision": "reject", "payable_amount": 0, "reason": "Duplicate of CLM004, confirmed"})
+    assert again.status_code == 200 and again.json()["repeated"]                                             # pressed twice: recorded once
+    assert sum(a["action"] == "officer.overridden" for a in client.get("/api/claims/CLM032").json()["audit"]) == 1
     assert client.get("/api/audit/verify").json()["intact"]
     assert client.get("/api/metrics").json()["officer_decided"] >= 1
 

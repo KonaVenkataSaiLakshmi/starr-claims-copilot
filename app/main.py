@@ -567,8 +567,12 @@ def create_app(settings: Settings | None = None, ctx: Context | None = None, sta
             if body.decision == "reject" and body.payable_amount != 0:
                 raise HTTPException(400, "a rejected claim pays nothing")
             decision, pay, reason = body.decision, body.payable_amount, body.reason.strip()
-        revision = len([a for a in c.repo.audit_for(claim_id) if a["action"].startswith("officer.")])
+        trail = c.repo.audit_for(claim_id)
         overridden = (decision, pay) != (rec, rec_pay)
+        last = next((a for a in reversed(trail) if a["action"] in ("officer.approved", "officer.overridden")), None)
+        if last and (prior, r["final_payable"], r["officer"]) == (decision, pay, who) and last["detail"].get("reason") == reason:       # pressed twice
+            return {"claim_id": claim_id, "final_decision": decision, "final_payable": pay, "overridden": overridden, "repeated": True}
+        revision = len([a for a in trail if a["action"].startswith("officer.")])
         c.repo.update(claim_id, final_decision=decision, final_payable=pay, officer=who, decided_at=time.time())
         c.repo.audit(claim_id, who, "officer.overridden" if overridden else "officer.approved",
                      {"recommended": {"decision": rec, "payable": rec_pay}, "final": {"decision": decision, "payable": pay},
