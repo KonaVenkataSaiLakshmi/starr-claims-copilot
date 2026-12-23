@@ -23,21 +23,27 @@ const badge = (v, label) => v ? h("span", { class: "badge b-" + v }, label || v.
 let timer = null, tab = "tower", openId = null;
 document.querySelectorAll("nav button").forEach(b => b.onclick = () => { tab = b.dataset.tab; openId = null; render(); });
 function setNav() { document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.tab === tab && !openId)); }
+// Draw now, then again `ms` after each reply has arrived, for as long as this view is still on screen.
+async function keepFresh(v, draw, ms) {
+  await draw(v);
+  if (v.isConnected) timer = setTimeout(() => keepFresh(v, x => draw(x).catch(() => {}), ms), ms);
+}
 async function render() {
-  clearInterval(timer); setNav();
-  const v = $("#view"); v.replaceChildren();
+  clearTimeout(timer); setNav();
+  // Every render gets its own element: a slow reply for a tab the user has left draws into a detached one and is never seen.
+  const v = h("div", {}, h("p", { class: "hint" }, "Loading…")); $("#view").replaceChildren(v);
   try {
     if (openId) return await claimView(v, openId);
-    if (tab === "tower") { await towerView(v); timer = setInterval(() => towerView($("#view")).catch(() => {}), 3000); return; }
+    if (tab === "tower") return await keepFresh(v, towerView, 3000);
     if (tab === "metrics") return await metricsView(v);
-    if (tab === "analytics") { await analyticsView(v); timer = setInterval(() => analyticsView($("#view")).catch(() => {}), 5000); return; }
+    if (tab === "analytics") return await keepFresh(v, analyticsView, 5000);
     if (tab === "evals") return await evalsView(v);
-    await queueView(v); timer = setInterval(() => queueView($("#view"), true).catch(() => {}), 3000);
+    await keepFresh(v, queueView, 3000);
   } catch (e) { v.replaceChildren(h("p", { class: "flag" }, e.message)); }
 }
 let qView = "work", qOffset = 0;
 const QPAGE = 50;
-async function queueView(v, quiet) {
+async function queueView(v) {
   const r = await fetch(`/api/claims?view=${qView}&limit=${QPAGE}&offset=${qOffset}`, { headers: { "X-Officer": officer() } });
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
   const rows = await r.json(), total = Number(r.headers.get("X-Total-Count") || rows.length);
@@ -134,9 +140,10 @@ async function evalsView(v) {
 }
 async function claimView(v, id) {
   const c = await api("/api/claims/" + encodeURIComponent(id));
+  v.replaceChildren();
   if (c.status !== "ready") {
   v.append(h("p", {}, h("button", { onclick: () => { openId = null; render(); } }, "← Queue"), "  ", id, ": ", c.status === "failed" ? h("span", {}, h("span", { class: "flag" }, "failed: " + c.error), " ", h("button", { onclick: async () => { try { await api(`/api/claims/${encodeURIComponent(id)}/retry`, { method: "POST" }); render(); } catch (e) { alert(e.message); } } }, "Retry")) : "processing (" + c.step + ")…"));
-    if (c.status !== "failed") timer = setInterval(render, 1500); return;
+    if (c.status !== "failed" && v.isConnected) timer = setTimeout(render, 1500); return;
   }
   const res = c.result, an = c.analysis, pages = an.pages;
   let cur = 0, hl = null;
@@ -207,6 +214,7 @@ render();
 (async () => {
   try {
     const j = await (await fetch("/health")).json();
+    if (j.version && j.version !== "dev") $(".brand").append(" ", h("small", { class: "muted" }, j.version));
     if (j.core === "configured" || j.core_fallback !== "query") return;
     const b = h("div", { class: "banner" }, h("b", {}, "Policy core not connected. "),
       "Waiting periods can't be verified, so every claim lands in “query” even when the amounts are right. Put SOAP_URL, SOAP_USER and SOAP_PASSWORD from the brief in .env, or for a local demo set CORE_FALLBACK=assume_eligible, then restart.");

@@ -227,3 +227,14 @@ def test_vercel_config_has_no_catch_all_rewrite():
     """Vercel hands the app the rewritten path, so a rewrite to /api/index turns every page into a 404."""
     cfg = json.loads((Path(__file__).resolve().parents[1] / "vercel.json").read_text())
     assert not cfg.get("rewrites") and not cfg.get("routes")
+
+
+def test_health_reports_the_deployed_version(tmp_path, monkeypatch):
+    """The pipeline checks this after a deployment to prove the public address serves the new version."""
+    from app.config import Settings
+    from app.main import create_app
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("APP_VERSION", "v9.8.7")
+    with TestClient(create_app(Settings(), start_worker=False)) as c:
+        assert c.get("/health").json()["version"] == "v9.8.7"
+        assert c.get("/api/live").status_code == 200

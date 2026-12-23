@@ -78,6 +78,7 @@ class Settings:
     soap_password: str = field(default_factory=lambda: os.getenv("SOAP_PASSWORD", ""))
     soap_timeout: float = field(default_factory=lambda: float(os.getenv("SOAP_TIMEOUT", "20")))
     soap_push_decisions: bool = field(default_factory=lambda: _b("SOAP_PUSH_DECISIONS"))
+    app_version: str = field(default_factory=lambda: os.getenv("APP_VERSION", "dev"))          # set by the pipeline, e.g. v1.0.1
     # LLM (provider-agnostic; must be an India-region endpoint in production)
     llm_provider: str = field(default_factory=lambda: os.getenv("LLM_PROVIDER", "none"))
     llm_model: str = field(default_factory=lambda: os.getenv("LLM_MODEL", ""))

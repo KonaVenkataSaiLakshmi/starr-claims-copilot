@@ -564,9 +564,11 @@ class Repo:
     # ------------------------------------------------------------------ control tower (live operational view)
     def live(self, now: float | None = None, sla_h: float = 4.0) -> dict:
         """Everything the control-tower page draws, from a handful of indexed, windowed queries (cheap at 1M+ rows)."""
-        now = now or time.time()
+        with self._tx() as t:                  # one transaction: a round trip per query, not several, when the database is far away
+            return self._live(t.q, now or time.time(), sla_h)
+
+    def _live(self, q, now: float, sla_h: float) -> dict:
         h1, h24, bucket = now - 3600, now - 86400, "BIGINT" if self.pg else "INTEGER"
-        q = self._q
         one = lambda sql, a=(): (q(sql, a) or [{}])[0]
         inflight = {r["step"] or "queued": int(r["n"]) for r in q(
             "SELECT step, COUNT(*) AS n FROM claims WHERE status IN ('queued','processing') GROUP BY step")}

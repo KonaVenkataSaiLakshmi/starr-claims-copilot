@@ -50,6 +50,16 @@ Set these under **Settings > Secrets and variables > Actions**:
 Pull requests run the tests and the build but never deploy. The build step also runs the claim tests on the six claims
 in `samples/`; for the full accuracy check, run the evals locally on the whole claims pack.
 
+### Versions and going back
+
+Each successful deployment gets the next number (`v1.0.1`, `v1.0.2`, ...), a Git tag and a GitHub release that links to its Vercel
+deployment. `/health` and the page header show the version that is live. A failed deployment gets no release. For a bigger step, publish a release such as
+`v1.1.0` by hand; the next deployment continues from it.
+
+Vercel keeps earlier deployments; only the one marked *Current* serves the public address. To go back, open the release and run the
+`vercel rollback <url>` command in it (or use **Instant Rollback** in Vercel). A rollback restores the app, not the database. After a rollback,
+Vercel may stop pointing the public address at new deployments until you promote one: `vercel promote <url>`.
+
 GitHub is the source of truth: a run overwrites the same variable in Vercel. Deleting a secret in GitHub does not delete it in Vercel.
 
 ## How a claim runs

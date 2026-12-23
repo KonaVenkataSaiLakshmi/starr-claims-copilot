@@ -2,6 +2,7 @@
 #   test   - the suite on plain Python (as on Vercel) with PostgreSQL 18; tests that read claims skip here, they need the image's OCR
 #   build  - the Docker image builds, starts and answers /health, then runs the whole suite on the claims in samples/
 #   deploy - main only: copy secrets from GitHub to Vercel (Production), deploy, check /health
+#   release - main only: tag the healthy deployment vX.Y.Z and publish a GitHub release that links to it
 # GitHub secrets are the source of truth: each run overwrites the same-named Vercel variables.
 name: CI/CD
 
@@ -13,6 +14,10 @@ on:
 
 permissions:
   contents: read
+
+concurrency:              # one run at a time per branch, so two pushes cannot take the same version number
+  group: cicd-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   test:
@@ -65,7 +70,9 @@ jobs:
   deploy:
     needs: [test, build]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    concurrency: {group: vercel-production, cancel-in-progress: false}
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      url: ${{ steps.deploy.outputs.url }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -130,14 +137,25 @@ jobs:
             echo "set  $name"
           done
 
+      - name: Pick the version number
+        id: version
+        env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          # latest vX.Y.Z tag + 1; for a bigger step, publish a release such as v1.1.0 by hand and the next run continues from it
+          last=$(gh api --paginate "repos/$GITHUB_REPOSITORY/tags" -q '.[].name' | { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } | sort -V | tail -1)
+          last=${last:-v1.0.0}
+          echo "version=${last%.*}.$(( ${last##*.} + 1 ))" | tee -a "$GITHUB_OUTPUT"
+
       - name: Deploy
         id: deploy
+        env: {VERSION: "${{ steps.version.outputs.version }}"}
         run: |
-          url=$(vercel deploy --prod --yes)
+          url=$(vercel deploy --prod --yes --env "APP_VERSION=$VERSION" --meta "version=$VERSION")
           echo "url=$url" >> "$GITHUB_OUTPUT"
           echo "Deployed: $url" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Check /health on the public address
+        env: {VERSION: "${{ steps.version.outputs.version }}"}
         run: |
           # The per-deployment URL sits behind Vercel's login, so use the project's production domain
           host=$(curl -fsS -H "Authorization: Bearer $VERCEL_TOKEN" "https://api.vercel.com/v9/projects/$VERCEL_PROJECT_ID/domains?teamId=$VERCEL_ORG_ID" \
@@ -151,6 +169,25 @@ jobs:
             sleep 5
           done
           [ "$code" = 200 ] || { echo "::error::Deployed, but https://$host/health returned HTTP $code. See the function logs in Vercel."; exit 1; }
-          jq '{status, llm, core, secrets_set, database, blobs, ocr_engine, setup_warnings}' health.json
+          jq '{version, status, llm, core, secrets_set, database, blobs, ocr_engine, setup_warnings}' health.json
           jq -e '.status == "ok" and .database == "postgresql" and .ocr_engine == "azure" and (.setup_warnings | length) == 0' health.json >/dev/null \
             || { echo "::error::Deployed, but the setup is incomplete (see setup_warnings above)"; exit 1; }
+          jq -e --arg v "$VERSION" '.version == $v' health.json >/dev/null || { echo "::error::The public address is not serving $VERSION"; exit 1; }
+
+  release:
+    needs: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write         # create the tag and the release; kept out of the job that installs and runs the Vercel CLI
+    steps:
+      - name: Tag and publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.deploy.outputs.version }}
+          URL: ${{ needs.deploy.outputs.url }}
+        run: |
+          gh release create "$VERSION" --target "$GITHUB_SHA" --title "$VERSION" --generate-notes --notes "Vercel deployment: $URL
+
+          To go back to this version: \`vercel rollback $URL\`. This restores the app, not the claims in the database."

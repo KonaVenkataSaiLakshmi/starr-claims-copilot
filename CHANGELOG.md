@@ -1,5 +1,10 @@
 # Changelog
 
+## Tabs, a faster live feed, and versions (23 Dec)
+- Fixed: Control Tower could draw over another tab when its reply arrived late (seen on Vercel, where the feed took 5 to 7 s). Each tab now has its own element and refreshes only after the previous reply.
+- `/api/live` runs in one database transaction instead of about 20.
+- Every healthy deployment is tagged `vX.Y.Z` with a GitHub release; `/health` and the page header show the version.
+
 ## Live site returned 404 for every page (23 Dec)
 - Removed the catch-all rewrite from `vercel.json`: Vercel now passes the rewritten path to FastAPI, and already sends every request to the app without it. Test added.
 
