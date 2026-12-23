@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Starr Health · File a claim</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/chats.css">
 <style>
 :root{--blue:#0064e6;--ink:#10243e;--mut:#5b6b80;--line:#dbe3ee;--bg:#f4f7fb;--ok:#127a4b;--warn:#a15c00}
 *{box-sizing:border-box}
@@ -11,7 +13,10 @@ body{margin:0;font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
 header{background:var(--blue);color:#fff;padding:12px 18px;display:flex;align-items:center;gap:12px}
 header b{font-size:17px}header small{opacity:.85}
 header a{margin-left:auto;color:#fff;opacity:.85;font-size:13px}
-main{flex:1;display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:14px;padding:14px;min-height:0;max-width:1100px;width:100%;margin:0 auto}
+main{flex:1;display:grid;grid-template-columns:230px minmax(0,1fr) 280px;gap:14px;padding:14px;min-height:0;max-width:1320px;width:100%;margin:0 auto}
+.past{background:#fff;border:1px solid var(--line);border-radius:14px;padding:12px;min-height:0;overflow:hidden}
+#pastBtn{display:none;background:none;border:1px solid #fff;color:#fff;border-radius:8px;padding:4px 10px;cursor:pointer}
+@media(max-width:1080px){main{grid-template-columns:minmax(0,1fr) 280px}.past{display:none}.past.on{display:block;position:fixed;top:58px;left:10px;bottom:10px;width:270px;z-index:8;box-shadow:0 8px 30px rgba(0,0,0,.3)}#pastBtn{display:block}}
 @media(max-width:820px){main{grid-template-columns:1fr}aside{display:none}}
 .chat{background:#fff;border:1px solid var(--line);border-radius:14px;display:flex;flex-direction:column;min-height:0}
 #log{flex:1;overflow:auto;padding:16px;display:flex;flex-direction:column;gap:10px}
@@ -50,10 +55,11 @@ aside h3{margin:0 0 10px;font-size:14px;text-transform:uppercase;letter-spacing:
 </style>
 </head>
 <body>
-<header><b>Starr Health</b><small id="modeTxt">Claim assistant</small>
+<header><button type="button" id="pastBtn">Chats</button><b>Starr Health</b><small id="modeTxt">Claim assistant</small>
   <label id="offBox" hidden style="margin-left:18px;font-size:13px;cursor:pointer"><input type="checkbox" id="offMode"> Officer mode: look up claims by patient name or claim id</label>
   <a href="/">Officer workbench</a></header>
 <main>
+  <nav class="past" id="past" aria-label="Earlier chats"></nav>
   <section class="chat" id="chat">
     <div id="log" aria-live="polite"></div>
     <div id="chips"></div>
@@ -74,6 +80,7 @@ aside h3{margin:0 0 10px;font-size:14px;text-transform:uppercase;letter-spacing:
   </aside>
 </main>
 <div id="lightbox" onclick="this.classList.remove('on');this.innerHTML=''"></div>
+<script src="/static/chats.js"></script>
 <script>
 const $=s=>document.querySelector(s);
 let sid=localStorage.getItem('starr_sid'),staged=[],poll=null,shown=0,busy=false;
@@ -99,14 +106,41 @@ function render(r){
 // Hosts without a background worker (Vercel) read the documents inside this request; elsewhere it returns at once.
 let working=false;
 function runWaiting(){if(working)return;working=true;fetch('/api/work',{method:'POST'}).catch(()=>{}).finally(()=>{working=false})}
-async function refresh(){if(busy||!sid)return;try{const r=await fetch(`/api/intake/${sid}`);if(r.ok)render(await r.json())}catch(e){}}
+async function refresh(){const id=sid;if(busy||!id)return;try{const r=await fetch(`/api/intake/${id}`);if(r.ok){const j=await r.json();if(id===sid&&!inOfficer())render(j)}}catch(e){}}
 async function start(){
-  if(sid){const h=await fetch(`/api/intake/${sid}/history`);if(h.ok){(await h.json()).forEach(m=>add(m.role,m.text));const r=await fetch(`/api/intake/${sid}`);if(r.ok){const j=await r.json();j.messages=[];render(j);return}}}
+  if(sid){const h=await fetch(`/api/intake/${sid}/history`);if(h.ok){const old=await h.json();old.forEach(m=>add(m.role==='user'?'me':'bot',m.text));const first=old.find(m=>m.role==='user');if(first&&!Chats.get('claim',sid))Chats.touch('claim',sid,first.text);const r=await fetch(`/api/intake/${sid}`);if(r.ok){const j=await r.json();j.messages=[];render(j);return}}}
   const r=await fetch('/api/intake/start',{method:'POST'});const j=await r.json();sid=j.session_id;localStorage.setItem('starr_sid',sid);render(j)
 }
+// ---- earlier chats: claims filed here and, in officer mode, assistant chats
+const inOfficer=()=>$('#offMode').checked&&!!officerName;
+function clearLog(){clearInterval(poll);poll=null;$('#log').innerHTML='';$('#chips').innerHTML='';$('#ck').innerHTML='';$('#ref').textContent='';$('#prog').hidden=true;shownDocs.clear();staged=[];stageUi()}
+function setMode(on){$('#offMode').checked=on;localStorage.setItem('starr_chat_officer',on?'1':'0');$('#modeTxt').textContent=on?'Officer assistant':'Claim assistant'}
+function gone(kind,id){Chats.drop(kind,id);past.refresh();add('bot','That chat has expired or was deleted.')}
+// Send waits until the chat being opened is ready; what was typed stays in the box.
+async function hold(job){if(busy)return;busy=true;$('#go').disabled=true;try{await job()}catch(e){add('bot','I could not reach the server. Check your connection and try again.')}finally{busy=false;$('#go').disabled=false}}
+const openChat=c=>hold(async()=>{
+  $('#past').classList.remove('on');
+  if(c.kind==='claim'){const h=await fetch(`/api/intake/${c.id}/history`);if(h.status===404)return gone(c.kind,c.id);setMode(false);clearLog();sid=c.id;localStorage.setItem('starr_sid',sid);await start()}
+  else{const h=await fetch(`/api/assistant/${c.id}/history`,{headers:{'X-Officer':officerName}});if(h.status===404)return gone(c.kind,c.id);const j=await h.json();if(!h.ok){add('bot',j.detail||'I could not open that chat.');return}
+    setMode(true);clearLog();asid=c.id;localStorage.setItem('starr_asst',asid);j.messages.forEach(m=>{add('me',m.q);add('bot','').innerHTML=linkify(m.a)})}
+  past.refresh();
+});
+const newChat=()=>hold(async()=>{
+  $('#past').classList.remove('on');clearLog();
+  if(inOfficer()){asid=null;localStorage.removeItem('starr_asst');add('bot',OFFICER_HELLO)}
+  else{sid=null;localStorage.removeItem('starr_sid');await start()}
+  past.refresh();$('#t').focus();
+});
+async function deleteChat(c){
+  const r=c.kind==='claim'?await fetch(`/api/intake/${c.id}`,{method:'DELETE'}):await fetch(`/api/assistant/${c.id}?forget=true`,{method:'DELETE',headers:{'X-Officer':officerName}});
+  const j=await r.json();if(!r.ok)throw new Error(j.detail||'Could not delete this chat.');
+  if(j.kept_with_claim)alert(`Removed from this list. The messages stay with claim ${j.kept_with_claim}, because they are part of its record.`);
+  if(c.id===(c.kind==='claim'?sid:asid)){if(c.kind==='claim'){sid=null;localStorage.removeItem('starr_sid')}else{asid=null;localStorage.removeItem('starr_asst')}if((c.kind==='claim')!==inOfficer()){clearLog();inOfficer()?add('bot',OFFICER_HELLO):await start()}}
+}
+const OFFICER_HELLO='Officer mode: type a patient name or claim id (for example “Lalitha Bhatt”), then ask for status, prescription, receipts, fraud flags, calculation or audit.';
 const officerName=(localStorage.getItem('officer')||'').trim();
 if(officerName){$('#offBox').hidden=false;$('#offMode').checked=localStorage.getItem('starr_chat_officer')==='1'}
-$('#offMode').onchange=e=>{localStorage.setItem('starr_chat_officer',e.target.checked?'1':'0');$('#modeTxt').textContent=e.target.checked?'Officer assistant':'Claim assistant';add('bot',e.target.checked?'Officer mode: type a patient name or claim id (for example “Lalitha Bhatt”), then ask for status, prescription, receipts, fraud flags, calculation or audit.':'Back to the claimant claim assistant.')};
+$('#offMode').onchange=async e=>{const on=e.target.checked;setMode(on);clearLog();if(on){asid?await openChat({kind:'assistant',id:asid}):add('bot',OFFICER_HELLO)}else await hold(start);past.refresh()};
 if(localStorage.getItem('starr_chat_officer')==='1'&&officerName)$('#modeTxt').textContent='Officer assistant';
 let asid=localStorage.getItem('starr_asst');
 const linkify=t=>esc(t).replace(/(\/api\/claims\/[^\s<)]+)/g,'<a href="$1" target="_blank" rel="noopener">$1</a>');
@@ -116,7 +150,7 @@ async function officerAsk(text){
   try{const r=await fetch('/api/assistant',{method:'POST',headers:{'content-type':'application/json','X-Officer':officerName},body:JSON.stringify({text,session_id:asid})});
     ty.remove();const j=await r.json();
     if(!r.ok){add('bot',j.detail||'The assistant could not answer that.');return}
-    asid=j.session_id;localStorage.setItem('starr_asst',asid);
+    asid=j.session_id;localStorage.setItem('starr_asst',asid);Chats.touch('assistant',asid,Chats.get('assistant',asid)?null:text);past.refresh();
     const d=add('bot','');d.innerHTML=linkify(j.answer);
     if(j.followups&&j.followups.length){$('#chips').innerHTML='';j.followups.forEach(f=>{const b=document.createElement('button');b.type='button';b.className='chip';b.textContent=f;b.onclick=()=>send(f);$('#chips').appendChild(b)})}
   }catch(e){ty.remove();add('bot','I could not reach the server.')}
@@ -134,7 +168,8 @@ async function send(text){
     ty.remove();
     if(r.status===404){localStorage.removeItem('starr_sid');sid=null;add('bot','That conversation expired. Starting a new one.');await start();return}
     if(!r.ok){add('bot',r.status===429?'You are sending messages too quickly. Please wait a moment.':'Something went wrong on our side. Please try again.');return}
-    render(await r.json())
+    const j=await r.json();render(j);
+    Chats.touch('claim',sid,j.stage==='submitted'?'Claim '+j.claim_id:Chats.get('claim',sid)?null:(text||files.map(f=>f.name).join(', ')));past.refresh();
   }catch(e){ty.remove();add('bot','I could not reach the server. Check your connection and try again.')}
   finally{busy=false;$('#go').disabled=false;$('#t').focus()}
 }
@@ -147,7 +182,9 @@ const c=$('#chat');['dragover','dragenter'].forEach(ev=>c.addEventListener(ev,e=
 ['dragleave','drop'].forEach(ev=>c.addEventListener(ev,e=>{e.preventDefault();c.classList.remove('drop')}));
 c.addEventListener('drop',e=>{staged.push(...e.dataTransfer.files);stageUi()});
 document.addEventListener('paste',e=>{const fs=[...(e.clipboardData?.files||[])];if(fs.length){staged.push(...fs);stageUi()}});
-start();
+const past=Chats.panel({kinds:officerName?['claim','assistant']:['claim'],isCurrent:c=>c.kind===(inOfficer()?'assistant':'claim')&&c.id===(inOfficer()?asid:sid),onOpen:openChat,onNew:newChat,onDelete:deleteChat});
+$('#past').appendChild(past.el);$('#pastBtn').onclick=()=>$('#past').classList.toggle('on');
+(async()=>{if(inOfficer()&&asid)await openChat({kind:'assistant',id:asid});else if(inOfficer())add('bot',OFFICER_HELLO);else await hold(start);past.refresh()})();
 </script>
 </body>
 </html>

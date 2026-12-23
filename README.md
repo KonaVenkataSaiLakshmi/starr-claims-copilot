@@ -1,6 +1,6 @@
 # Starr Health Claims Copilot
 
-Claim intake, adjudication, fraud signals and an officer workbench for a health insurer. A FastAPI service with a **deterministic rules engine**: code calculates every amount and decision, an optional LLM only explains. Built for the brief's load of 40,000 claims a month, 10 to 40 scanned pages each, a legacy SOAP core, and data that must stay in India.
+Claim intake, adjudication, fraud signals and an officer workbench for a health insurer. A FastAPI service with a **deterministic rules engine**: code calculates every amount and decision. On every claim an **LLM reads the policy clauses**, says which ones apply with a word-for-word quote, and flags any disagreement to the officer. Built for the brief's load of 40,000 claims a month, 10 to 40 scanned pages each, a legacy SOAP core, and data that must stay in India.
 
 | | |
 |---|---|
@@ -8,7 +8,7 @@ Claim intake, adjudication, fraud signals and an officer workbench for a health 
 | **Robustness** (23 degraded or tampered variants) | 23/23: blur, rotation, JPEG, noise, planted duplicates, tampered totals, name, age and date faults |
 | **Speed / cost** | mean 4.0 s, p95 5.7 s per claim on a 2-core machine; about ₹0.012 compute per claim |
 | **Scale** | 200,000-claim benchmark: queue page 1 ms, duplicate lookup under 1 ms, 1,394 job leases a second ([details](#tests-and-results)) |
-| **Tests** | 116 automated tests: 99 run on SQLite alone, 17 more need a PostgreSQL (`TEST_PG_URL`) and were skipped in the last plain run |
+| **Tests** | about 180 automated tests, run on SQLite and PostgreSQL in the pipeline |
 | **Runs on** | Docker Compose, a single container, or Vercel |
 
 **Contents:** [Tech stack](#tech-stack) · [Install, build, run](#install-build-run) · [Configuration and secrets](#configuration-and-secrets) · [API and test hook](#api-and-test-hook) · [How it works](#how-it-works) · [Tests and results](#tests-and-results) · [Screenshots](#screenshots) · [Approaches tried](#approaches-tried-and-their-limits) · [Latency and scale](#how-latency-and-scale-were-optimised) · [Known limits](#known-limits) · [Docs](#documentation)
@@ -74,7 +74,7 @@ pip install -r requirements-dev.txt        # runtime + test tools (requirements.
 ### 2. Configure secrets
 ```bash
 cp .env.example .env                       # .env is git-ignored; the repo holds no credentials
-# edit .env: SOAP_URL, SOAP_USER, SOAP_PASSWORD (from the brief); optional LLM_PROVIDER / LLM_API_KEY
+# edit .env: SOAP_URL, SOAP_USER, SOAP_PASSWORD (from the brief); LLM_PROVIDER / LLM_MODEL / LLM_API_KEY (clause review)
 ```
 No policy core yet? For a local demo only, set `CORE_FALLBACK=assume_eligible`. Never in production: it skips the waiting-period check.
 
@@ -109,13 +109,17 @@ Everything secret comes from the environment: `.env` locally (git-ignored) or th
 | `DATABASE_URL` (or `POSTGRES_URL`) | PostgreSQL; empty means SQLite in `DATA_DIR` |
 | `BLOB_BACKEND` | `local`, `s3` (+ `S3_*`) or `db` (default on Vercel) |
 | `OCR_ENGINE`, `AZURE_DI_ENDPOINT`, `AZURE_DI_KEY` | `tesseract` or `azure` (required on Vercel) |
-| `LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY`, `LLM_BASE_URL` | optional explanations and chat: `none`, `groq`, `anthropic` or `openai` (any OpenAI-compatible URL); use an in-region endpoint for real claims |
+| `LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY`, `LLM_BASE_URL` | **required** for clause review, reasons and chat: `groq`, `anthropic` or `openai` (any OpenAI-compatible URL); use an in-region endpoint for real claims. `none` is for tests: `/health` then warns and each claim says its clauses were not reviewed |
 | `ENABLE_EVAL_API` | turns on the automated test hook |
+| `PUBLIC_BASE_URL` | the address others use, e.g. `https://claims.example.in`; on Vercel it defaults to the production domain |
 | `RUN_WORKER`, `WORKER_THREADS`, `DRIVE_ON_POLL` | where queued work runs |
+| `CHAT_HISTORY_DAYS` | how long old chats can be reopened (default 30; 0 = no limit) |
 | `OFFICER_TOKEN` | bearer token for officer and decision endpoints |
 | `CORE_FALLBACK` | `query` (safe default) or `assume_eligible` (demo only) |
 
 ## API and test hook
+
+Live: **https://starr-claims-copilot-gray.vercel.app** (sample claims only). `/` officer workbench · `/chat` claimant chat · `/health` status · `/docs` every API operation. To use your own domain see [docs/VERCEL.md](docs/VERCEL.md#public-address).
 
 `POST /api/eval/claims` (needs `ENABLE_EVAL_API=true`):
 ```bash
@@ -275,6 +279,20 @@ In the machine, waiting for an officer, claim flow by stage, claims per minute, 
 
 </details>
 
+<details open><summary><b>Agents at work</b>: one claim's journey as messages with receipts</summary>
+
+![Agents at work: robots, messages, receipts and the verdict](docs/images/24-agents-at-work.png)
+
+Each robot is a real pipeline step and each message comes from the claim's stored record. Click a robot for its messages, a receipt for the page or clause behind it, or Replay to watch it again.
+
+| Mark | Decision |
+|---|---|
+| green tick | Approve |
+| red cross | Reject |
+| yellow question mark | Partial, or Investigate: the view lists what it needs to know |
+
+</details>
+
 <details open><summary><b>Animation: one claim in detail (policy calculation, entity extraction, confidence, receipts, audit, metadata, report)</b></summary>
 
 ![Claim detail tour: calculation, fields, confidence, receipts, audit, metadata, report](docs/images/anim-05-claim-detail-tour.gif)
@@ -316,7 +334,7 @@ The claimant types a policy number and name (noted as "declared, not yet checked
 **Partial (standard): CLM018, cataract sub-limit (clause 4.3).**
 ![Partial claim: sub-limit](docs/images/19-claim-partial-sublimit.png)
 
-The outcome label is `FULL` only when nothing is deducted. None of the 20 gold claims is paid at 100% of the billed amount, so none of the recordings shows a `FULL` outcome.
+These pictures predate the decision labels: the screens now show Approve, Partial, Reject or Investigate with an icon.
 
 </details>
 
@@ -425,12 +443,15 @@ Full list with costs: [docs/DECISIONS.md](docs/DECISIONS.md).
 
 </details>
 
+## Chat history
+
+Both chats list earlier conversations by date, with search, reopen and delete. A chat is kept `CHAT_HISTORY_DAYS` after its last message; one that became a claim stays on the server as part of the claim's record. There are no accounts, so the list is stored only in the browser that had the chats and does not follow you to another device.
+
 ## Known limits
 
-- **SOAP core.** The adapter matches the contract the sandbox documents (operations, namespace, `/core` endpoint, fault codes, `RequestId` idempotency, 5-minute and 25-call sessions). It has not run against the live core: the `SOAPAction` header format and real response shapes are unconfirmed. Run `python scripts/probe_core.py --raw` with your secrets and send any difference.
+- **SOAP core.** The adapter matches the contract the sandbox documents (operations, namespace, `/core` endpoint, fault codes, `RequestId` idempotency, 5-minute and 25-call sessions). Member lookups work against the sandbox core for all 58 policies in the pack. Pushing a decision to it has not been tried.
 - **Waiting periods** need `first_policy_start` from the core (`FirstPolicyStartDate`). Without it the claim is queried, never approved; `/health` and the workbench banner say so.
-- **Azure OCR accuracy is unmeasured.** All gold numbers are with Tesseract.
-- **No live LLM run.** The rules decide everything; the model only explains.
+- **Azure OCR accuracy is not measured on the gold set.** All gold numbers are with Tesseract; three sample claims were checked on the live site.
 - **Hindi.** Printed Devanagari is handled (checked on synthetic pages). Handwritten Hindi is not supported: those pages get low confidence and always go to an officer. The extra Hindi pass runs with Tesseract only.
 - **Not run:** Docker Compose, a real Kafka broker or MinIO, and load through HTTP at 40,000 claims a month.
 - **Vercel:** 4.5 MB request cap on workbench uploads, no Word or Excel conversion (no LibreOffice), nothing runs unless something polls.

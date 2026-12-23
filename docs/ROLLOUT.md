@@ -30,4 +30,4 @@ Machine turnaround (p50/p95), officer time to decision, end-to-end turnaround vs
 | Fraud false positives annoy officers | Each disagreement is re-read before flagging; flags show evidence |
 
 ## Residency approach
-Process and store in the India deployment only; no third-party OCR; optional LLM through an in-region base URL; no claim data in logs beyond IDs.
+Process and store in the India deployment only; no third-party OCR; LLM clause review through an in-region base URL; no claim data in logs beyond IDs.

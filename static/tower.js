@@ -105,14 +105,18 @@ async function towerView(v) {
   const within = Math.max(0, A.n - A.at_risk - A.breached);
   const slaColor = A.breached ? C.bad : A.at_risk ? C.warn : C.ok;
   const lanes = ["fast_track", "standard", "investigate", "reject_review"].map(k => ({ v: L.lanes[k] || 0, color: PALETTE[k], k }));
-  v.replaceChildren(
+  // The agents card stays on the page between refreshes, so its animation is not restarted; everything else is redrawn.
+  if (!v.parts) { v.parts = { top: h("div"), agents: agentsCard(), rest: h("div") }; v.replaceChildren(v.parts.top, v.parts.agents.el, v.parts.rest); }
+  v.parts.agents.update(L.recent);
+  v.parts.top.replaceChildren(
     h("div", { class: "kpis" },
       kpi("In the machine", L.backlog, L.backlog === 0 ? "idle" : L.eta_s != null ? "clears in ~" + dur(L.eta_s) : "no throughput yet", C.blue),
       kpi("Waiting for an officer", A.n, A.n ? "oldest " + dur(A.oldest_age_s) : "nobody waiting", slaColor),
       kpi("SLA at risk / breached", `${A.at_risk} / ${A.breached}`, `target ${L.sla_h} h from receipt`, A.breached ? C.bad : A.at_risk ? C.warn : C.ok),
       kpi("Decided (24 h)", Object.values(L.day.decisions).reduce((a, b) => a + b, 0), agreeN == null ? "no decisions yet" : pct(agreeN) + " agreed with the copilot", C.ok),
       kpi("Throughput", L.rate_per_min + "/min", "last 10 min · retries " + L.retries, C.violet),
-      kpi("Chat intake (24 h)", `${L.chat.sessions} → ${L.chat.submitted}`, "conversations → submitted claims", C.grey)),
+      kpi("Chat intake (24 h)", `${L.chat.sessions} → ${L.chat.submitted}`, "conversations → submitted claims", C.grey)));
+  v.parts.rest.replaceChildren(
     h("div", { class: "card wide" }, h("h3", {}, "Claim flow · live"), pipeline(L), L.failed || L.stuck ? h("p", { class: "flag" }, `${L.failed} failed · ${L.stuck} with an expired lease (a worker may have died; another will take over)`) : null),
     h("div", { class: "tgrid" },
       h("div", { class: "card" }, h("h3", {}, "Claims per minute · received (blue) vs finished (green)"), area(L.minutes)),

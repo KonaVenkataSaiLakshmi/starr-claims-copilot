@@ -9,7 +9,7 @@
 1. **Money and decisions are deterministic.** A `Decimal` rules engine produces every amount and the decision. No model computes or chooses.
 2. **Every value is traceable.** Fields carry (page, bounding box, text, OCR confidence). Ledger lines carry a reason and the policy clause that caused it.
 3. **Doubt goes to a human.** Any fraud flag or missing fact gives `query`, which cannot be approved without a written override reason.
-4. **Works with no LLM.** The model only explains, cross-checks and chats. Quotes it returns are verified verbatim.
+4. **The LLM reads clauses, code calculates.** On every claim one model call judges the policy clauses against the claim's facts, quotes them and words the reasons (`review_claim`). Quotes are verified verbatim, numbers and names against the source. A disagreement with the rules engine becomes a note for the officer and takes the claim off the fast track; it never changes an amount. If the model is down, the claim still completes and says its clauses were not reviewed.
 5. **Boring infrastructure, explicit scale seams.** One database, one object store, stateless workers. Each seam (queue, blob store, OCR engine, event sink) is an interface with a second implementation.
 
 ## 2. System overview
@@ -35,7 +35,7 @@ flowchart LR
 
     subgraph WORK["Workers (stateless, any number)"]
         direction LR
-        E["Render + OCR"] --> M["Member lookup<br/>SOAP or ID card"] --> F["Fraud checks"] --> A["Rules engine"] --> X["Explain<br/>LLM optional"] --> T{"Triage"}
+        E["Render + OCR"] --> M["Member lookup<br/>SOAP or ID card"] --> F["Fraud checks"] --> A["Rules engine"] --> X["Clause review<br/>LLM, quotes checked"] --> T{"Triage"}
     end
 
     IN --> ING
@@ -336,7 +336,7 @@ Sizing for the brief: about 1,330 claims and 33,000 pages a day, roughly 55 clai
 ## 14. Security and residency
 
 - Data stays in your database and object store, in India, encrypted at rest (`S3_SSE`). OCR is local with Tesseract. With Azure it is a processing region you choose (Central India).
-- The one optional outbound call to a model (`LLM_BASE_URL`, must be in-region) carries claim text for explanation and chat only.
+- The outbound call to a model (`LLM_BASE_URL`, must be in-region for real claims) carries claim facts without name or policy number for clause review, and claim text for chat.
 - **No credentials in the repository.** Everything secret comes from the environment (`.env`, git-ignored, or the host's secret store). `tests/test_no_secrets.py` fails the build if a known credential or key-shaped string is committed. See [docs/SECRETS.md](docs/SECRETS.md).
 - Downloader: http(s) only, size and count limits, private-address block. Officer actions need a name (and a bearer token when `OFFICER_TOKEN` is set). Audit events are hash-chained.
 
@@ -367,5 +367,5 @@ Sizing for the brief: about 1,330 claims and 33,000 pages a day, roughly 55 clai
 | `storage.py`, `pages.py` | object stores (local, S3, database), content-addressed keys, OCR cache, page re-render |
 | `assistant.py`, `retrieval.py`, `skills*.py`, `intake.py`, `report.py`, `citations.py` | assistant, entity retrieval, claimant chat, evidence pack, citation check |
 | `events.py`, `retention.py`, `worker.py` | audit relay, TTL and purge with legal hold, stand-alone worker |
-| `llm.py` | provider-agnostic; `NoLLM` by default; verbatim-quote verification |
+| `llm.py` | provider-agnostic; clause review on every claim; `NoLLM` for tests; verbatim-quote verification |
 | `main.py`, `static/`, `api/index.py` | API, workbench, Vercel entry point |

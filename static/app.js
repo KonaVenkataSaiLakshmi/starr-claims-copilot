@@ -50,28 +50,35 @@ async function render() {
   } catch (e) { v.replaceChildren(h("p", { class: "flag" }, e.message)); }
 }
 let qView = "work", qOffset = 0;
+const QUEUES = [
+  ["work", "All open", "Everything not decided yet: in progress first, then by lane priority and age."],
+  ["attention", "Needs attention", "Failed, flagged, rejected or missing a fact: a person must check these before anything is paid."],
+  ["processing", "Processing", "Waiting to be read or being read now."],
+  ["ready", "Ready to decide", "Calculated with no open question: approve or override."],
+  ["decided", "Decided", "Decided by an officer, latest first."],
+  ["all", "All", "Every claim, newest first."]];
 const QPAGE = 50;
 async function queueView(v) {
-  const r = await fetch(`/api/claims?view=${qView}&limit=${QPAGE}&offset=${qOffset}`, { headers: { "X-Officer": officer() } });
+  const [counts, r] = await Promise.all([api("/api/queue/counts"), fetch(`/api/claims?view=${qView}&limit=${QPAGE}&offset=${qOffset}`, { headers: { "X-Officer": officer() } })]);
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
-  const rows = await r.json(); if (rows.some(unfinished)) runWaiting();
+  const rows = await r.json(); if (counts.processing) runWaiting();
   const total = Number(r.headers.get("X-Total-Count") || rows.length);
-  const t = h("table", {}, h("thead", {}, h("tr", {}, ...["Claim", "Patient", "Lane", "Outcome", "Payable", "Billed", "Signals", "Status", "Machine time"].map((x, i) => h("th", { class: i === 4 || i === 5 ? "num" : "" }, x)))),
+  const t = h("table", {}, h("thead", {}, h("tr", {}, ...["Claim", "Patient", "Lane", "Decision", "Payable", "Billed", "Signals", "Status", "Machine time"].map((x, i) => h("th", { class: i === 4 || i === 5 ? "num" : "" }, x)))),
     h("tbody", {}, rows.map(r => h("tr", { class: "click", onclick: () => { openId = r.claim_id; render(); } },
       h("td", {}, r.claim_id, r.legal_hold ? h("span", { class: "chip", title: "legal hold" }, "hold") : ""), h("td", {}, r.patient || "-"), h("td", {}, badge(r.lane)),
-      h("td", {}, r.final_decision ? h("span", {}, badge(r.final_decision), " ", h("span", { class: "muted" }, "by " + r.officer))
-        : h("span", {}, outcomeBadge(r.outcome), r.decision === "query" ? h("span", { class: "badge b-held", title: "The calculation is done; an officer must check something before it is released", style: "margin-left:6px" }, "HELD") : "")),
+      h("td", {}, r.final_decision ? h("span", {}, decisionTag(r.final_decision), " ", h("span", { class: "muted" }, "by " + r.officer))
+        : r.status === "ready" ? h("span", { title: "Recommended by the copilot; an officer decides" }, decisionTag(r.decision)) : h("span", { class: "muted" }, "-")),
       h("td", { class: "num" }, inr(r.final_payable ?? r.payable)), h("td", { class: "num" }, inr(r.billed)),
       h("td", {}, (r.flags || []).map(f => h("span", { class: "flag" }, f))),
       h("td", {}, r.status === "ready" ? (r.push_state ? "core: " + r.push_state : "ready") : r.status === "failed" ? h("span", { class: "flag", title: r.error }, "failed") : h("span", {}, r.step || r.status, " ", r.progress && r.progress.total ? h("div", { class: "prog" }, h("i", { style: `width:${100 * r.progress.done / r.progress.total}%` })) : "")),
       h("td", { class: "num" }, r.processing_s != null ? r.processing_s + " s" : "-")))));
-  const seg = (name, label) => h("button", { class: qView === name ? "primary" : "", onclick: () => { qView = name; qOffset = 0; render(); } }, label);
+  const seg = ([name, label, about]) => h("button", { class: "seg" + (qView === name ? " primary" : "") + (name === "attention" && counts.attention ? " warn" : ""), title: about, "aria-pressed": String(qView === name), onclick: () => { qView = name; qOffset = 0; render(); } }, label, h("span", { class: "cnt" }, counts[name].toLocaleString("en-IN")));
   const from = total ? qOffset + 1 : 0, to = qOffset + rows.length;
-  v.replaceChildren(h("div", { class: "row", style: "margin-bottom:8px" }, seg("work", "Open work"), seg("decided", "Decided"), seg("all", "All"), h("span", { class: "spacer" }),
+  v.replaceChildren(h("div", { class: "row", style: "margin-bottom:8px" }, QUEUES.map(seg), h("span", { class: "spacer" }),
       h("span", { class: "hint" }, `${from}-${to} of ${total.toLocaleString("en-IN")}`),
       h("button", { disabled: qOffset === 0, onclick: () => { qOffset = Math.max(0, qOffset - QPAGE); render(); } }, "‹ Prev"),
       h("button", { disabled: to >= total, onclick: () => { qOffset += QPAGE; render(); } }, "Next ›")),
-    qView === "work" ? h("p", { class: "hint" }, "Claims being processed or failed first, then undecided claims by lane priority (investigate first) and age.") : "", t);
+    h("p", { class: "hint" }, QUEUES.find(q => q[0] === qView)[2]), rows.length ? t : h("p", { class: "card muted" }, "No claims here right now."));
 }
 async function metricsView(v) {
   const m = await api("/api/metrics"), a = await api("/api/audit/verify");
@@ -147,6 +154,18 @@ async function evalsView(v) {
     h("div", { class: "grid" }, h("div", { class: "card" }, h("h3", {}, "Decision confusion matrix"), conf), h("div", { class: "card" }, h("h3", {}, "Mean seconds per step"), barChart(Object.entries(g.latency_s_per_step).map(([k, o]) => ({ label: k.replace(/_s$/, ""), value: o.mean, color: "#7a8bff" })), { fmt: x => x + " s" }))),
     h("div", { class: "card" }, h("h3", {}, "Gold claims"), table));
 }
+// What the AI model read in the policy for this claim. It never sets an amount; a disagreement is for the officer to check.
+function clauseReview(rv) {
+  const why = { not_configured: "No AI model is set up, so the clauses were not reviewed.", no_policy: "The policy plan is unknown, so there were no clauses to review.", unavailable: "The AI model did not give an answer that could be checked. The reasons above are the rules engine's own. Retry the claim to run the review again." };
+  const title = h("h3", { class: "muted", style: "font-size:13px;text-transform:uppercase;margin-top:12px" }, "Clause review by the AI model");
+  if (!rv || rv.status !== "done") return h("div", { id: "clause-review" }, title, h("p", {}, mark("ask", "small"), " ", rv ? why[rv.status] : "This claim was processed before clause review was added."));
+  const row = c => h("details", { class: "ded" }, h("summary", {}, h("span", { class: "chip" }, "cl. " + c.clause), h("span", {}, c.why), h("span", { style: "margin-left:auto;white-space:nowrap" }, c.applies == null ? "Not enough facts" : c.applies ? "Cuts this claim" : "No effect", " ", c.agrees == null ? "" : mark(c.agrees ? "ok" : "ask", "small"))),
+    h("div", { class: "body" }, c.quote ? h("q", {}, c.quote) : "No quote given."));
+  return h("div", { id: "clause-review" }, title,
+    rv.notes.length ? rv.notes.map(n => h("p", {}, mark("ask", "small"), " ", n)) : null, rv.clauses.map(row),
+    h("p", { class: "hint" }, `${rv.model}. Quotes are checked word for word against the policy; a green tick means it agrees with the rules engine. It cannot change an amount.` + (rv.dropped ? ` ${rv.dropped} statement(s) left out because they could not be checked.` : "")));
+}
+
 async function claimView(v, id) {
   const c = await api("/api/claims/" + encodeURIComponent(id) + "?wait=false");
   if (unfinished(c)) runWaiting();
@@ -184,7 +203,7 @@ async function claimView(v, id) {
   const calcPanel = h("div", {},
     h("div", { class: "tiles" }, tile("Billed", inr(oc.billed)), tile("Deducted", inr(oc.deducted), oc.deducted > 0 ? "bad" : ""), tile("Payable", inr(oc.payable), "ok"), tile("Lines", res.ledger.length), tile("Clauses applied", Object.keys(byClause).length), tile("Rules version", res.rules_version)),
     Object.keys(byClause).length ? h("div", {}, h("h3", { class: "muted", style: "font-size:13px;text-transform:uppercase" }, "Where the money was deducted"), Object.entries(byClause).map(([cl, e]) => { const cite = res.citations.find(x => x.clause === cl); return h("details", { class: "ded" }, h("summary", {}, h("span", { class: "chip" }, "cl. " + cl), h("span", {}, e.lines.map(l => l.label).slice(0, 3).join(", ") + (e.lines.length > 3 ? ` +${e.lines.length - 3} more` : "")), h("span", { class: "amt" }, "− " + inr(e.cut))), h("div", { class: "body" }, cite ? h("div", {}, h("b", {}, cite.policy + ": "), cite.text) : "Clause text not available.", e.lines.map(l => h("div", { style: "margin-top:4px" }, l.label + ": billed " + inr(l.billed) + " → payable " + inr(l.payable) + ". " + (l.explanation || l.reason))))); })) : h("p", { class: "muted" }, "Nothing was deducted: every billed line is payable in full."),
-    h("h3", { class: "muted", style: "font-size:13px;text-transform:uppercase;margin-top:12px" }, "Line by line"), ledger,
+    h("h3", { class: "muted", style: "font-size:13px;text-transform:uppercase;margin-top:12px" }, "Line by line"), ledger, clauseReview(res.clause_review),
     h("details", { class: "jt-sec" }, h("summary", {}, "Calculation trace"), trace),
     h("details", { class: "jt-sec" }, h("summary", {}, "Calculation as data"), jsonTree({ outcome: oc, ledger: res.ledger, citations: res.citations, trace: res.trace }, { open: 0 })));
   const panels = { "Policy calculation": calcPanel,
@@ -195,19 +214,21 @@ async function claimView(v, id) {
   const pick = name => { tabs.replaceChildren(...Object.keys(panels).map(n => h("button", { class: n === name ? "on" : "", onclick: () => pick(n) }, n === "Signals" ? `Signals (${res.flags.length})` : n))); body.replaceChildren(panels[name]); };
   pick(res.flags.length ? "Signals" : "Policy calculation");
   // decision bar
-  const outcomeDecision = { full: "approve", partial: "partial", reject: "reject" }[oc.label];
+  const outcomeDecision = { full: "approve", partial: "partial", reject: "reject", unknown: "query" }[oc.label];
   const sel = h("select", {}, ["approve", "partial", "reject", "query"].map(d => h("option", { value: d, selected: d === (res.decision === "query" ? outcomeDecision : res.decision) }, d)));
   const amt = h("input", { type: "number", min: 0, value: res.payable_amount, style: "width:110px" }), why = h("input", { placeholder: "Reason (required for an override)", style: "flex:1;min-width:220px" }), msg = h("span", { class: "hint" });
   const send = async (action) => { try { if (!officer()) { $("#officer").focus(); $("#officer").classList.add("need"); throw new Error("Enter your name in the box at the top right. Approvals and overrides are recorded against it."); } const r = await api(`/api/claims/${encodeURIComponent(id)}/decision`, { method: "POST", body: JSON.stringify({ action, decision: sel.value, payable_amount: Number(amt.value), reason: why.value }) }); msg.textContent = (r.overridden ? "Override recorded. " : "Approved. ") + (r.core ? "Core: " + r.core.state : ""); setTimeout(render, 700); } catch (e) { msg.textContent = e.message; msg.className = "flag"; } };
-  const bar = h("div", { class: "bar" }, h("span", {}, "Outcome: ", outcomeBadge(oc.label), " ", h("span", { class: "pill" }, inr(res.payable_amount)), oc.held ? h("span", { class: "badge b-held", style: "margin-left:6px" }, "HELD") : ""), h("span", { class: "muted" }, res.reason),
+  const bar = h("div", { class: "bar" }, h("span", {}, "Recommended: ", decisionTag(res.decision), " ", h("span", { class: "pill" }, inr(res.payable_amount))), h("span", { class: "muted" }, res.reason),
     c.final_decision ? h("span", {}, "Final: ", badge(c.final_decision), " ", h("span", { class: "pill" }, inr(c.final_payable)), " by " + c.officer) : "",
     h("span", { class: "spacer" }), h("button", { class: "primary", disabled: res.decision === "query", title: res.decision === "query" ? "A query must be resolved with an explicit override" : "", onclick: () => send("approve") }, "Approve"),
     sel, amt, why, h("button", { onclick: () => send("override") }, "Override"), msg);
-  const banner = h("div", { class: "outcome o-" + oc.label }, h("div", {}, h("div", { class: "sub" }, "Outcome by policy calculation"), h("div", { class: "big" }, oc.label.toUpperCase())),
-    h("div", {}, h("div", { class: "amt" }, inr(oc.payable), h("span", { class: "muted" }, " of " + inr(oc.billed))), h("div", { class: "sub" }, oc.deducted > 0 ? "deducted " + inr(oc.deducted) : "nothing deducted")),
-    oc.held ? h("div", {}, h("span", { class: "badge b-held" }, "HELD FOR OFFICER"), h("div", { class: "sub" }, (oc.hold_reasons.length ? oc.hold_reasons : [res.reason]).join(" · "))) : h("div", {}, h("span", { class: "badge b-approve" }, "READY"), h("div", { class: "sub" }, "no open questions")),
+  const shown = c.final_decision || res.decision; const cut = oc.billed - (c.final_payable ?? oc.payable);
+  const banner = h("div", { class: "outcome d-" + shown }, mark(VERDICT_OF[shown], "", DECISION_WORD[shown]), h("div", {}, h("div", { class: "sub" }, c.final_decision ? "Decided by " + c.officer : "Recommended decision"), h("div", { class: "big" }, DECISION_WORD[shown])),
+    h("div", {}, h("div", { class: "amt" }, oc.billed ? inr(c.final_payable ?? oc.payable) : "Amount not known", oc.billed ? h("span", { class: "muted" }, " of " + inr(oc.billed)) : ""), h("div", { class: "sub" }, cut > 0 ? inr(cut) + " not payable" : oc.billed ? "nothing deducted" : "")),
+    c.final_decision ? "" : oc.held ? h("div", {}, h("span", { class: "badge b-held" }, "OFFICER MUST CHECK"), h("div", { class: "sub" }, (oc.hold_reasons.length ? oc.hold_reasons : [res.reason]).join(" · "))) : h("div", {}, h("span", { class: "badge b-approve" }, "READY"), h("div", { class: "sub" }, "no open questions")),
     h("div", { class: "sub" }, res.plan ? "plan " + res.plan : "plan ?"));
-  v.append(banner, h("p", {}, h("button", { onclick: () => { openId = null; render(); } }, "← Queue"), "  ", h("b", {}, id), h("span", { class: "muted" }, ` · ${res.fields.patient_name || ""} · ${res.plan || "plan ?"} · ${res.claim_type} · member data from ${res.member_source}`)),
+  const ask4 = (c.needs || []).length && !c.final_decision ? h("div", { class: "card needs" }, h("h3", {}, "I need your help with this claim"), h("ul", {}, c.needs.map(n => h("li", {}, n)))) : "";
+  v.append(banner, ask4, h("p", {}, h("button", { onclick: () => { openId = null; render(); } }, "← Queue"), "  ", h("b", {}, id), h("span", { class: "muted" }, ` · ${res.fields.patient_name || ""} · ${res.plan || "plan ?"} · ${res.claim_type} · member data from ${res.member_source}`)),
     h("div", { class: "grid" }, h("div", {}, h("div", { class: "card" }, h("h3", {}, "Source documents"), thumbs, wrap, h("p", { class: "hint" }, "Click any ↗ to jump to where a value was read.")), ), h("div", {}, tabs, body)), bar);
   show(0);
 }

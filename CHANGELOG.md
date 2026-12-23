@@ -1,5 +1,33 @@
 # Changelog
 
+## Rules 2026-12-23.v2: stricter matching and switches for the model (23 Dec)
+- **Retrieval**: when the parser misses the name, a date or the diagnosis, the model may point to it. Used only if its quote is on the page word for word with the field's label; dates are read again from the quote by code. The claim is marked and never goes to the fast track. Day-first dates (12/10/2026) are understood here.
+- **Decision**: a gallbladder stone is no longer treated as a kidney stone, an umbilical hernia as an inguinal one, a hip as a knee, or acute kidney injury and stroke as accidents. TKR, PCNL, "calculus of ureter" are now recognised.
+- **Decision**: approve only if nothing but small non-payable items is cut. A small room-rent or co-pay cut is now partial. A claim whose diagnosis cannot be read is always a query, even if the procedure was read.
+- **Control**: a new `model:` section in the rules file switches each thing the model may do. A misspelt setting or broken pattern in a rules file now stops the start with a clear message. `/api/rules` shows the switches in force.
+- The 60 sample claims, decided again under v1 and v2: all 60 decisions and amounts identical.
+- Ideas for field recovery and rules-file checks came from reviewing github.com/Ishan1812/Starr-Health-Claims-Copilot (MIT); the code here is our own.
+
+## Clause review by the LLM on every claim (23 Dec)
+- The model step is no longer optional. One call per claim reads the waiting-period, limit, exclusion and co-pay clauses against the claim's facts, says which ones cut the payment, quotes them, and words the reasons. Before, a claim with no deductions never reached the model.
+- Checked by code: quotes word for word against the policy, numbers and names against the text sent. What fails is left out and counted.
+- Shown on the claim page, in the Explainer robot and in the audit trail. If the model disagrees with the rules engine, or did not answer, the claim leaves the fast track. Amounts and decisions never change.
+- Sent to the model for this step: diagnosis, dates, age, room and bill lines. Not sent: patient name and policy number.
+- `/health` warns when no model is set up, which fails the deploy check. A per-minute limit is waited out once (up to 45 s).
+
+## Agent view, clear decisions, "I don't know", queue filters (23 Dec)
+- **Every screen now shows the decision itself**: Approve (green tick), Reject (red cross), Partial and Investigate (yellow question mark). Before, the queue and claim page showed the arithmetic ("PARTIAL" for a claim recommended as approve, "PARTIAL HELD" for one to investigate). The API is unchanged.
+- **Agents at work** in the Control Tower: each pipeline step is a robot, and a claim's journey is a conversation with receipts (page, clause, core record). Built from the stored record by `app/agents.py`; no model writes it. New `GET /api/claims/{id}/agents`.
+- **Unknown is no longer a decision.** A bill that cannot be read is `query`, not "reject ₹0". A missing admission date or diagnosis is also `query`; before, the waiting-period or sub-limit check was skipped silently. The claim screen asks the officer for exactly what is missing (`app/needs.py`).
+- **Model answers are checked** (`app/grounding.py`): an answer is shown only if it cites a page and every number and full name in it is in the documents. Otherwise the built-in answer quotes the documents or says "I don't know" and asks for more. Line explanations with a number the rules engine did not produce are dropped.
+- **Retrieval** ranks lines by how rare the matching words are and ignores filler words. The policy question no longer quotes an unrelated clause. The assistant answers a follow-up no skill covers from the claim's documents instead of repeating the summary.
+- **False fraud flag fixed**: the age check against the policy core now reads the page again before it flags, as the ID-card check already did (one misread digit had sent gold claim CLM001 to an officer).
+- **Queue filters** with counts: all open, needs attention, processing, ready to decide, decided, all.
+- **Chat history** in the officer assistant and the claimant chat: earlier chats by date, search, reopen, delete, new chat. Kept `CHAT_HISTORY_DAYS` (default 30) after the last message, then deleted, except a chat that became a claim. The list is only in the browser that had the chats, because the site has no accounts.
+- A claimant who sent 20 quick messages could not start a new chat for a minute: new chats now have their own limit.
+- The Assistant button no longer covers **Override** on the claim page.
+- **Public address**: `PUBLIC_BASE_URL` is used in the test hook's `status_url` and shown in `/health`; on Vercel it defaults to the project's production domain.
+
 ## Live site behaves like the README animations (23 Dec)
 Found by uploading claims to the live site in a real browser:
 - On Vercel the queue stayed on "Loading…" until a claim was finished, because the list request did the work. Screens now call `/api/work` on the side, so the queue answers at once and shows the progress.

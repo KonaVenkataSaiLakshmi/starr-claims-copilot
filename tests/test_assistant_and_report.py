@@ -213,3 +213,19 @@ def test_lowercase_full_name_and_typod_full_name_resolve_to_one_patient(client):
 def test_claim_status_shows_amounts_not_code(client):
     a = ask(client, "CLM004")["answer"]
     assert "Money: billed ₹35,950, payable ₹" in a and "{" not in a
+
+
+def test_a_question_no_skill_covers_is_answered_from_documents_or_not_at_all(client):
+    sid = ask(client, "lalitha bhatt")
+    assert sid["skill"] == "claim_summary"                                     # just a name: the case file
+    sid = sid["session_id"]
+    j = ask(client, "what is her blood group?", sid)
+    assert j["skill"] == "ask_documents" and "I don't know" in j["answer"] and j["sources"] == []
+    assert "I don't know" in ask(client, "will it rain in delhi tomorrow", sid)["answer"]
+    j = ask(client, "why was arvind rao flagged")
+    assert j["skill"] == "fraud" and "total_mismatch" in j["answer"] and "corrected bill" in j["answer"]      # the reason, and what to do about it
+    j = ask(client, "lalitha bhatt blood group")
+    assert j["skill"] == "ask_documents" and "I don't know" in j["answer"]                                    # her name on a page is not an answer
+    j = ask(client, "which fever was diagnosed", sid)
+    assert j["skill"] == "ask_documents" and "yphoid" in j["answer"] and j["sources"]      # found: quoted with its page
+    assert "I don't know" in ask(client, "purple elephants")["answer"] or "couldn't find" in ask(client, "purple elephants")["answer"]

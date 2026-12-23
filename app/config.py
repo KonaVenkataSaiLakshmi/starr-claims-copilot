@@ -38,6 +38,11 @@ def _db_url() -> str:
     return "postgresql://" + u[len("postgres://"):] if u.startswith("postgres://") else u
 
 
+def _public_url() -> str:
+    u = os.getenv("PUBLIC_BASE_URL") or os.getenv("VERCEL_PROJECT_PRODUCTION_URL") or ""
+    return ("" if not u else u if "://" in u else "https://" + u).rstrip("/")
+
+
 def _b(name: str, default: bool = False) -> bool:
     return os.getenv(name, str(default)).strip().lower() in {"1", "true", "yes", "on"}
 
@@ -77,6 +82,8 @@ class Settings:
     soap_user: str = field(default_factory=lambda: os.getenv("SOAP_USER", ""))
     soap_password: str = field(default_factory=lambda: os.getenv("SOAP_PASSWORD", ""))
     soap_timeout: float = field(default_factory=lambda: float(os.getenv("SOAP_TIMEOUT", "20")))
+    # The address people and other systems use, e.g. https://claims.example.in. On Vercel it defaults to the project's production domain.
+    public_base_url: str = field(default_factory=_public_url)
     soap_push_decisions: bool = field(default_factory=lambda: _b("SOAP_PUSH_DECISIONS"))
     app_version: str = field(default_factory=lambda: os.getenv("APP_VERSION", "dev"))          # set by the pipeline, e.g. v1.0.1
     # LLM (provider-agnostic; must be an India-region endpoint in production)
@@ -107,6 +114,7 @@ class Settings:
     retain_originals_days: int = field(default_factory=lambda: int(os.getenv("RETAIN_ORIGINALS_DAYS", "2555")))    # about 7 years
     retain_pages_days: int = field(default_factory=lambda: int(os.getenv("RETAIN_PAGES_DAYS", "90")))
     retain_ocr_days: int = field(default_factory=lambda: int(os.getenv("RETAIN_OCR_DAYS", "14")))
+    chat_history_days: int = field(default_factory=lambda: int(os.getenv("CHAT_HISTORY_DAYS", "30")))             # old chats can be reopened this long after the last message; 0 = no limit
     retention_interval_h: float = field(default_factory=lambda: float(os.getenv("RETENTION_INTERVAL_H", "0")))     # 0 = run `python -m app.retention` yourself
 
     @property

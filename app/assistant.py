@@ -5,8 +5,8 @@ that entity's evidence pack is loaded, lazily, by the skill that answers. "navee
 claim; the reply says exactly what was loaded. Follow-ups ("and his fraud flags?") reuse the focus held in memory.
 
 Memory is small and bounded: the current focus (<= 5 claims), the last 8 turns (truncated), and a compact list of claims
-discussed. Nothing from earlier turns is replayed to a model: skills are deterministic, so there is no context window to
-blow, and an hour-long session costs the same as its last question. Sessions belong to one officer.
+discussed. Nothing from earlier turns is replayed to a model, so an hour-long session costs the same as its last question.
+A question no skill covers is answered from the focused claim's documents (skill `ask_documents`) or with "I don't know". Sessions belong to one officer.
 """
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 from . import skills as sk
 from . import skills_builtin  # noqa: F401  (registers the built-ins)
 
-MAX_FOCUS, MAX_TURNS, MAX_DISCUSSED = 5, 8, 12
+MAX_FOCUS, MAX_TURNS, MAX_DISCUSSED, MAX_LOG = 5, 8, 12, 100
 CLAIM_ID = re.compile(r"\b(CLM\d{2,6}|WEB-\d{8}-[A-F0-9]{6}|[A-Z]{2,5}\d{1,6})\b")
 STOP = set("""a an the and or of for on in at to is are was were be been about show me give get find pull open see tell what whats which who whom how why when
 where does do did has have had his her their him them she he it its this that these those same also again another please can could would should
@@ -37,12 +37,20 @@ class Turn(BaseModel):
     focus: list[str] = Field(default_factory=list)
 
 
+class Entry(BaseModel):
+    """One exchange as the officer saw it, for reopening an old chat. Never used to answer."""
+    q: str
+    a: str
+    ts: float
+
+
 class Memory(BaseModel):
     session_id: str
     officer: str
     focus: list[str] = Field(default_factory=list)
     discussed: list[str] = Field(default_factory=list)
     turns: list[Turn] = Field(default_factory=list)
+    log: list[Entry] = Field(default_factory=list)
     pending: list[str] | None = None                    # claim ids offered when a name was ambiguous
     created: float = Field(default_factory=time.time)
     updated: float = Field(default_factory=time.time)
@@ -150,7 +158,7 @@ class Assistant:
 
     def _load(self, sid: str | None, officer: str) -> Memory:
         if sid:
-            raw = self.ctx.repo.intake_get(self._key(sid))
+            raw = self.ctx.repo.intake_get(self._key(sid), self.ctx.settings.chat_history_days)
             if raw:
                 m = Memory.model_validate_json(raw)
                 if m.officer != officer:
@@ -162,9 +170,25 @@ class Assistant:
         m.updated = time.time()
         self.ctx.repo.intake_put(self._key(m.session_id), "assistant", m.model_dump_json())
 
+    def history(self, sid: str, officer: str) -> dict | None:
+        """An old chat to show again, or None if there is none (never existed, deleted or expired)."""
+        if self.ctx.repo.intake_get(self._key(sid), self.ctx.settings.chat_history_days) is None:
+            return None
+        m = self._load(sid, officer)
+        log = m.log or [Entry(q=t.q, a=t.a, ts=m.updated) for t in m.turns]
+        return {"session_id": sid, "messages": [e.model_dump() for e in log], "focus": self._focus_info(m), "updated": m.updated}
+
+    def delete(self, sid: str, officer: str) -> None:
+        self._load(sid, officer)                                         # only its owner may delete it
+        self.ctx.repo.chat_delete(self._key(sid))
+
+    def _focus_info(self, m: Memory) -> list[dict]:
+        rows = [(cid, self.ctx.repo.get_claim(cid)) for cid in m.focus]
+        return [{"claim_id": cid, "patient": r["patient"] if r else None, "decision": (r["final_decision"] or r["decision"]) if r else None} for cid, r in rows]
+
     def reset(self, sid: str, officer: str) -> None:
         m = self._load(sid, officer)
-        m.focus, m.pending, m.turns = [], None, []
+        m.focus, m.pending, m.turns, m.log = [], None, [], []
         self._save(m)
 
     # ------------------------------------------------------------- entity resolution
@@ -250,6 +274,17 @@ class Assistant:
             return m.focus, None, None
         return [], None, None
 
+    def _asks_more(self, text: str, focus: list[str]) -> bool:
+        """Is there a question left once the claim ids, policy numbers and patient names are taken out?"""
+        from rapidfuzz import fuzz
+
+        from .grounding import words
+        from .retrieval import POLICY
+        rest = POLICY.sub(" ", CLAIM_ID.sub(" ", text))
+        rows = [self.ctx.repo.get_claim(c) for c in focus]
+        names = words(" ".join((r["patient"] or "") for r in rows if r))
+        return any(w not in ORD and all(fuzz.ratio(w, n) < 70 for n in names) for w in words(rest.replace("'s", " ")))
+
     # ------------------------------------------------------------- one turn
     def ask(self, sid: str | None, officer: str, text: str) -> Reply:
         text = (text or "").strip()[:600]
@@ -264,10 +299,10 @@ class Assistant:
         m.pending = None
         if note and not focus:
             return self._finish(m, text, note, None, [], ["help"], {"claims": [], "sections": []}, officer, m.focus)
-        if s is None or s.name == "claim_summary":
-            s = s or (sk.REGISTRY["claim_summary"] if focus else None)
+        if s is None and focus:                                          # just a name or id: the case file. A real question: the documents
+            s = sk.REGISTRY["ask_documents" if self._asks_more(text, focus) else "claim_summary"]
         if s is None:
-            return self._finish(m, text, "I'm not sure what you want to see. Try “help”, or name a patient or claim.", None, [], ["help"], {"claims": [], "sections": []}, officer, focus)
+            return self._finish(m, text, "I don't know what you want to see. Which patient or claim is it about? Give a name, a claim id or a policy number, or type “help”.", None, [], ["help"], {"claims": [], "sections": []}, officer, focus)
         if s.scope == "claim" and not focus:
             return self._finish(m, text, "Which claim or patient? Name a claim id (e.g. CLM004) or a patient.", s.name, [], [], {"claims": [], "sections": []}, officer, [])
         if focus:
@@ -291,14 +326,12 @@ class Assistant:
 
     def _finish(self, m: Memory, q: str, a: str, skill: str | None, sources, follow, retrieved, officer, focus, data=None) -> Reply:
         m.turns = (m.turns + [Turn(q=q[:200], a=a[:300], skill=skill, focus=list(focus))])[-MAX_TURNS:]
+        m.log = (m.log + [Entry(q=q, a=a[:6000], ts=time.time())])[-MAX_LOG:]
         self._save(m)
-        info = []
-        for cid in m.focus:
-            r = self.ctx.repo.get_claim(cid)
-            info.append({"claim_id": cid, "patient": r["patient"] if r else None, "decision": (r["final_decision"] or r["decision"]) if r else None})
+        info = self._focus_info(m)
         ctx_chars = sum(len(t.q) + len(t.a) for t in m.turns)
         return Reply(session_id=m.session_id, answer=a, skill=skill, focus=info, sources=sources[:12], followups=follow[:4],
                      retrieved={**retrieved, "scanned": "index lookup by patient/claim id; no other claim was read"},
                      context={"turns_kept": len(m.turns), "focus": len(m.focus), "discussed": len(m.discussed), "approx_tokens": ctx_chars // 4,
-                              "policy": f"last {MAX_TURNS} turns + focus ≤ {MAX_FOCUS} claims; skills are deterministic, nothing is replayed to a model"},
+                              "policy": f"last {MAX_TURNS} turns + focus ≤ {MAX_FOCUS} claims; earlier turns are never replayed to a model"},
                      data=data)

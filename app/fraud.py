@@ -88,6 +88,18 @@ def _digit_drop(v: int, ref: int) -> bool:
     return dropped or inserted
 
 
+def _age_confirmed(ca: ClaimAnalysis, p, target_ok) -> bool:
+    """True if this page's age, or any independent re-read of it, satisfies target_ok."""
+    f = p.fields["age"]
+    if target_ok(f.value):
+        return True
+    for txt in reread_bbox(ca.ocr_pages[p.index], f.ev.bbox) if f.ev else []:
+        v = _read_age(txt)
+        if v is not None and target_ok(v):
+            return True
+    return False
+
+
 def _age_flags(ca: ClaimAnalysis) -> list[Flag]:
     flags: list[Flag] = []
     adm = parse_iso(ca.fields["admission_date"]["value"])
@@ -98,21 +110,10 @@ def _age_flags(ca: ClaimAnalysis) -> list[Flag]:
     seen: set[str] = set()
     ages = {p.index: p.fields["age"] for p in docs}
 
-    def confirm(p, target_ok) -> bool:
-        """True if any independent re-read of this age field satisfies target_ok."""
-        f = p.fields["age"]
-        if target_ok(f.value):
-            return True
-        for txt in reread_bbox(ca.ocr_pages[p.index], f.ev.bbox) if f.ev else []:
-            v = _read_age(txt)
-            if v is not None and target_ok(v):
-                return True
-        return False
-
     if ref is not None:
         for p in docs:
             f = p.fields["age"]
-            if not confirm(p, lambda v: abs(v - ref) <= 1 or _digit_drop(v, ref)):
+            if not _age_confirmed(ca, p, lambda v: abs(v - ref) <= 1 or _digit_drop(v, ref)):
                 key = f"{p.doc_type}:{f.value}"
                 if key not in seen:
                     seen.add(key)
@@ -125,7 +126,7 @@ def _age_flags(ca: ClaimAnalysis) -> list[Flag]:
         if abs(va - b.fields["age"].value) > 1:
             vb = b.fields["age"].value
             if not (_digit_drop(va, vb) or _digit_drop(vb, va)) and \
-               not confirm(a, lambda v: abs(v - vb) <= 1) and not confirm(b, lambda v: abs(v - va) <= 1):
+               not _age_confirmed(ca, a, lambda v: abs(v - vb) <= 1) and not _age_confirmed(ca, b, lambda v: abs(v - va) <= 1):
                 flags.append(Flag("name_age_mismatch",
                                   f"Age {va} on {a.doc_type} page vs {b.fields['age'].value} on {b.doc_type} page",
                                   [x.fields["age"].ev.asdict() for x in (a, b) if x.fields["age"].ev]))
@@ -233,7 +234,7 @@ def _core_flags(ca: ClaimAnalysis, member: Member) -> list[Flag]:
     if member.age:
         for p in ca.pages:
             f = p.fields.get("age") if p.doc_type in ("bill", "discharge") else None
-            if f and isinstance(f.value, int) and abs(f.value - member.age) > 1 and not _digit_drop(f.value, member.age):
+            if f and isinstance(f.value, int) and not _age_confirmed(ca, p, lambda v: abs(v - member.age) <= 1 or _digit_drop(v, member.age)):
                 flags.append(Flag("name_age_mismatch", f"Age {f.value} on {p.doc_type} page vs {member.age} on the policy", [f.ev.asdict()] if f.ev else []))
                 break
     return flags

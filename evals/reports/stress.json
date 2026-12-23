@@ -201,5 +201,5 @@
    "detail": "flags=['duplicate_bill', 'impossible_dates'] decision=query"
   }
  ],
- "rulesVersion": "2026-12-22.v1"
+ "rulesVersion": "2026-12-23.v2"
 }

@@ -1,6 +1,8 @@
-"""Built-in assistant skills. Every answer is assembled from a claim's evidence pack (app/report.py); nothing is generated."""
+"""Built-in assistant skills. Answers are assembled from a claim's evidence pack (app/report.py). Only `ask_documents` may use a
+model, and its answer is checked against the claim's pages (app/grounding.py) before anyone sees it."""
 from __future__ import annotations
 
+import re
 import time
 
 from .skills import REGISTRY, SkillResult, skill
@@ -25,10 +27,8 @@ def claim_summary(sc):
     head = (f"{r['claim_id']} · {f.get('patient_name') or 'patient not read'} · policy {r.get('policy_number') or '-'}\n"
             f"Status: {r['status']}" + (f" · officer decision {fin['decision']} {inr(fin['payable'])} by {fin['officer']}" if fin else f" · awaiting an officer (copilot: {rec['decision']}, lane {rec['lane']})"))
     stay = f"Stay: {f.get('diagnosis') or 'diagnosis not read'}, admitted {f.get('admission_date') or '-'} → discharged {f.get('discharge_date') or '-'}"
-    oc = (r["calculation"].get("outcome") if isinstance(r.get("calculation"), dict) else None) or {}
-    from .outcome import label as _lab
-    held = rec["decision"] == "query"
-    money = f"Outcome by policy calculation: {_lab(cal['billed'], rec['payable']).upper()}" + (" — HELD for an officer" if held else " — ready") + f"\nMoney: billed {inr(cal['billed'])}, payable {inr(rec['payable'])}" + (f", {inr(cal['billed'] - rec['payable'])} deducted ({rec['reason']})" if rec['payable'] < (cal['billed'] or 0) - 0.005 else "")
+    word = {"approve": "APPROVE", "partial": "PARTIAL", "reject": "REJECT", "query": "INVESTIGATE (an officer must check it first)"}.get(rec["decision"], rec["decision"])
+    money = f"Recommended decision: {word}" + f"\nMoney: billed {inr(cal['billed'])}, payable {inr(rec['payable'])}" + (f", {inr(cal['billed'] - rec['payable'])} deducted ({rec['reason']})" if rec['payable'] < (cal['billed'] or 0) - 0.005 else "")
     docs = sc.documents(sc.claim_id)
     by: dict[str, list[int]] = {}
     for p in r["pages"]:
@@ -166,15 +166,23 @@ def policy_clause(sc):
     return SkillResult("Clauses applied to " + sc.claim_id + ", quoted from the policy:\n" + txt, [{"type": "clause", "claim": sc.claim_id, "clause": c["clause"]} for c in cites[:5]], ["policy calculation"])
 
 
-@skill("fraud", "Fraud and quality signals with the page they point to", [r"\b(fraud|flags?|duplicate|suspicious|tamper\w*|mismatch\w*|impossible|signals?)\b"], priority=20)
+@skill("fraud", "Fraud and quality signals, and why a claim is held, with the page they point to", [r"\b(fraud|flag\w*|held|on hold|investigat\w*|duplicate|suspicious|tamper\w*|mismatch\w*|impossible|signals?)\b"], priority=20)
 def fraud(sc):
     r = sc.report(sc.claim_id)
     if (u := _unfinished(r)):
         return u
+    import json as _j
+    from . import needs
+    row = sc.ctx.repo.get_claim(sc.claim_id)
+    missing = (_j.loads(row["result"]) if row and row["result"] else {}).get("missing_facts") or []
+    asks = needs.questions(missing, [s["code"] for s in r["signals"]]) if r["recommendation"]["decision"] == "query" else []
+    help_ = ("\nWhat I need to know:\n" + "\n".join("• " + q for q in asks)) if asks else ""
+    if missing and not r["signals"]:
+        return SkillResult(f"{sc.claim_id} has no fraud signal. It is held because a fact is missing.{help_}", [{"type": "claim", "claim": sc.claim_id}], ["confidence", "audit trail"])
     if not r["signals"]:
         return SkillResult(f"No fraud or quality signals on {sc.claim_id}.", [{"type": "claim", "claim": sc.claim_id}], ["confidence", "audit trail"])
     txt = "\n".join(f"• {s['code']}: {s['detail']}" for s in r["signals"])
-    return SkillResult(f"{len(r['signals'])} signal(s) on {sc.claim_id}:\n{txt}", [{"type": "page", "claim": sc.claim_id, "page": e["page"] + 1} for s in r["signals"] for e in s.get("evidence", [])[:2]], ["policy calculation", "audit trail"])
+    return SkillResult(f"{len(r['signals'])} signal(s) on {sc.claim_id}:\n{txt}{help_}", [{"type": "page", "claim": sc.claim_id, "page": e["page"] + 1} for s in r["signals"] for e in s.get("evidence", [])[:2]], ["policy calculation", "audit trail"])
 
 
 @skill("audit", "Who did what and when on a claim", [r"\b(audit|history|timeline|trail|who (decided|approved|overrode|changed|looked))\b"], priority=20)
@@ -221,6 +229,23 @@ def declared_vs_read(sc):
             same = str(d[k]) == str(read.get(rk)) or (k == "claimed_amount" and read.get(rk) is not None and abs(float(d[k]) - float(read[rk])) < 0.5)
             rows.append(f"• {lab}: typed {d[k]} · documents {read.get(rk)} {'✓' if same else '✗ differs'}")
     return SkillResult(f"Typed by the claimant vs read from documents ({sc.claim_id}):\n" + ("\n".join(rows) or "• nothing comparable was typed"), [{"type": "claim", "claim": sc.claim_id}])
+
+
+@skill("ask_documents", "Any other question about one claim, answered only from its documents, or “I don't know”", [], priority=95)
+def ask_documents(sc):
+    from .llm import answer
+    a = sc.ctx.repo.get_analysis(sc.claim_id)
+    if not a:
+        return SkillResult(f"I don't know yet: {sc.claim_id} has no analysed documents.", followups=["audit trail"], data={"unknown": True})
+    sc.loaded[sc.claim_id] = {"sections": ["page text"]}
+    pages = [{"page": p["idx"] + 1, "type": p["doc_type"], "text": p["text"]} for p in a["pages"]]
+    who = str((a["fields"].get("patient_name") or {}).get("value") or "")
+    question = sc.text                                                    # naming the claim is not part of the question, and would match every page
+    for w in [sc.claim_id, *who.split()]:
+        question = re.sub(rf"(?i)\b{re.escape(w)}\b", " ", question)
+    out = answer(sc.ctx.llm, question.strip() or sc.text, {"pages": pages, "fields": {k: v.get("value") for k, v in a["fields"].items()}})
+    return SkillResult(f"{sc.claim_id}: {out['answer']}", [{"type": "page", "claim": sc.claim_id, "page": n} for n in out["citations"]],
+                       ["summary", "documents", "policy calculation"], {"mode": out["mode"], "unknown": out["mode"] == "unknown"})
 
 
 @skill("queue_overview", "Queue health: how many are waiting, oldest, SLA, lanes", [r"\b(queue|backlog|waiting|sla|oldest|how many|workload|throughput)\b"], scope="global", priority=60)

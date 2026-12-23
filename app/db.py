@@ -403,6 +403,22 @@ class Repo:
     _LIGHT = ("claim_id, policy_number, status, step, progress, error, received_at, finished_at, decision, payable, billed, lane, "
               "patient, final_decision, final_payable, officer, decided_at, push_state, legal_hold, purged_at, rules_version")
 
+    # The officer's queue filters. Each is served by a partial index, so decided history never slows them.
+    VIEWS = {
+        "work": None,                                   # built from two queries below
+        "attention": "(status='failed' OR (status='ready' AND final_decision IS NULL AND lane IN ('investigate','reject_review')))",
+        "processing": "status IN ('queued','processing')",
+        "ready": "status='ready' AND final_decision IS NULL AND lane IN ('fast_track','standard')",
+        "decided": "final_decision IS NOT NULL",
+    }
+
+    def view_counts(self) -> dict[str, int]:
+        cols = ", ".join(f"(SELECT COUNT(*) FROM claims WHERE {w}) AS {k}" for k, w in self.VIEWS.items() if w)
+        n = {k: int(v) for k, v in dict(self._q(f"SELECT {cols}, (SELECT COUNT(*) FROM claims) AS everything")[0]).items()}
+        n["all"] = n.pop("everything")
+        n["work"] = n["attention"] + n["processing"] + n["ready"]
+        return n
+
     def list_claims(self, status: str | None = None, limit: int = 200, offset: int = 0, lane: str | None = None,
                     order: str = "recent", view: str | None = None) -> list[dict]:
         """Light rows (no JSON blobs), every variant served by an index.
@@ -425,6 +441,9 @@ class Repo:
                 order_by = "lane_rank, received_at"
             rest = self._q(f"{sel} WHERE {where} ORDER BY {order_by} LIMIT ? OFFSET ?", (*args, max(0, limit - len(inflight)), offset))
             return inflight + rest
+        if view in ("attention", "processing", "ready"):
+            by = "received_at" if view == "processing" else "CASE WHEN status='failed' THEN -1 ELSE lane_rank END, received_at"
+            return self._q(f"{sel} WHERE {self.VIEWS[view]} ORDER BY {by} LIMIT ? OFFSET ?", (limit, offset))
         if view == "decided":
             return self._q(f"{sel} WHERE final_decision IS NOT NULL ORDER BY decided_at DESC LIMIT ? OFFSET ?", (limit, offset))
         where, args = [], []
@@ -442,6 +461,8 @@ class Repo:
         if view == "work":
             return int(self._q("SELECT (SELECT COUNT(*) FROM claims WHERE status='ready' AND final_decision IS NULL) + "
                                "(SELECT COUNT(*) FROM claims WHERE status IN ('queued','processing','failed')) AS n")[0]["n"])
+        if view in ("attention", "processing", "ready"):
+            return int(self._q(f"SELECT COUNT(*) AS n FROM claims WHERE {self.VIEWS[view]}")[0]["n"])
         if view == "decided":
             return int(self._q("SELECT COUNT(*) AS n FROM claims WHERE final_decision IS NOT NULL")[0]["n"])
         return self.count_claims(status)
@@ -609,6 +630,7 @@ class Repo:
         retries = int(one("SELECT COUNT(*) AS n FROM claims WHERE attempts>1 AND received_at>=?", (h24,))["n"])
         outbox = {r["state"]: int(r["n"]) for r in q("SELECT state, COUNT(*) AS n FROM outbox GROUP BY state")}
         feed = q("SELECT seq, ts, claim_id, actor, action FROM audit ORDER BY seq DESC LIMIT 14")
+        recent = q("SELECT claim_id, patient, status, step, decision, final_decision FROM claims ORDER BY received_at DESC LIMIT 12")
         n_wait = int(wait["n"] or 0)
         return {
             "now": now, "sla_h": sla_h, "inflight": inflight, "failed": failed, "stuck": stuck, "active_workers": workers,
@@ -623,7 +645,7 @@ class Repo:
             "agreement": {"decided": int(agree["n"] or 0), "overrides": int(agree["ov"] or 0)},
             "machine_s": {"p50": pct(mach, .5), "p95": pct(mach, .95)}, "officer_s": {"p50": pct(offt, .5), "p95": pct(offt, .95)},
             "chat": {"sessions": int(chat or 0), "submitted": int(chat_sub or 0)}, "retries": retries, "outbox": outbox,
-            "feed": [dict(r) for r in feed],
+            "feed": [dict(r) for r in feed], "recent": [dict(r) for r in recent],
         }
 
     def find_by_patient(self, name: str, limit: int = 8, window_days: int = 400) -> list[dict]:
@@ -685,9 +707,25 @@ class Repo:
                    ON CONFLICT(session_id) DO UPDATE SET state=excluded.state, updated=excluded.updated""",
                 (session_id, claim_id, state_json, time.time()))
 
-    def intake_get(self, session_id: str) -> str | None:
-        r = self._q("SELECT state FROM intake_sessions WHERE session_id=?", (session_id,))
+    def intake_get(self, session_id: str, max_age_days: int = 0) -> str | None:
+        """A chat, unless its last message is older than `max_age_days` (0 = no limit)."""
+        oldest = time.time() - max_age_days * 86400 if max_age_days > 0 else 0
+        r = self._q("SELECT state FROM intake_sessions WHERE session_id=? AND updated>=?", (session_id, oldest))
         return r[0]["state"] if r else None
+
+    def chat_delete(self, session_id: str) -> None:
+        self._x("DELETE FROM intake_sessions WHERE session_id=?", (session_id,))
+
+    def chats_purge(self, max_age_days: int, dry_run: bool = False) -> int:
+        """Delete expired chats. A chat that became a claim stays: it holds what the claimant declared."""
+        if max_age_days <= 0:
+            return 0
+        where = "updated<? AND NOT EXISTS (SELECT 1 FROM claims c WHERE c.claim_id=intake_sessions.claim_id)"
+        cutoff = (time.time() - max_age_days * 86400,)
+        n = int(self._q(f"SELECT COUNT(*) AS n FROM intake_sessions WHERE {where}", cutoff)[0]["n"])
+        if n and not dry_run:
+            self._x(f"DELETE FROM intake_sessions WHERE {where}", cutoff)
+        return n
 
     def intake_for_claim(self, claim_id: str) -> str | None:
         r = self._q("SELECT state FROM intake_sessions WHERE claim_id=? ORDER BY updated DESC LIMIT 1", (claim_id,))

@@ -27,6 +27,8 @@ from pydantic import BaseModel, Field
 from .config import ROOT, Settings, get_settings
 from .assistant import Assistant
 from .outcome import label as outcome_label
+from . import agents, needs
+from .db import Repo
 from .intake import IntakeEngine
 from .report import build_report, render_html
 from .storage import BlobNotFound
@@ -184,7 +186,7 @@ def create_app(settings: Settings | None = None, ctx: Context | None = None, sta
     @app.get("/health")
     def health():
         c = C()
-        return {"status": "ok", "version": st.app_version, "rules_version": c.cfg["version"], "plans": sorted(c.policies), "llm": c.llm.name,
+        return {"status": "ok", "version": st.app_version, "public_url": st.public_base_url or None, "chat_history_days": st.chat_history_days, "rules_version": c.cfg["version"], "plans": sorted(c.policies), "llm": c.llm.name,
                 "core": "configured" if c.core else "not configured",
                 "secrets_set": {"llm_api_key": bool(st.llm_api_key), "soap_credentials": bool(st.soap_url and st.soap_user and st.soap_password),
                                 "officer_token": bool(st.officer_token), "azure_ocr": st.azure_configured},          # booleans only, never values
@@ -203,13 +205,15 @@ def create_app(settings: Settings | None = None, ctx: Context | None = None, sta
         missing = [k for k, v in (("SOAP_URL", st.soap_url), ("SOAP_USER", st.soap_user), ("SOAP_PASSWORD", st.soap_password)) if not v]
         if missing:
             w.append(f"policy core not fully configured: set {', '.join(missing)} (member details cannot be verified without it)")
+        if C().llm.name == "none":
+            w.append("no language model: set LLM_PROVIDER, LLM_MODEL and LLM_API_KEY (clause review is a required step)")
         return w
 
     @app.get("/api/rules")
     def rules():
         c = C()
         return {"version": c.cfg["version"], "file": c.cfg.get("_file"), "summary": c.cfg.get("summary"),
-                "claim_types": [t["id"] for t in c.cfg["claim_types"]],
+                "claim_types": [t["id"] for t in c.cfg["claim_types"]], "decision": c.cfg["decision"], "model": c.cfg["model"],
                 "policies": {k: {"title": p.title, "clauses": p.clauses} for k, p in c.policies.items()}}
 
     # ------------------------------------------------------- automated-test hook (exact contract)
@@ -231,7 +235,7 @@ def create_app(settings: Settings | None = None, ctx: Context | None = None, sta
             refs = _ingest(c, paths, dest)
             c.repo.enqueue(body.claim_id, body.policy_number, refs, "eval")
             c.repo.audit(body.claim_id, "eval-hook", "received", {"files": len(refs)})
-            base = str(request.base_url).rstrip("/")
+            base = st.public_base_url or str(request.base_url).rstrip("/")
             return {"status_url": f"{base}/api/eval/claims/{body.claim_id}/status"}
 
         @app.get("/api/eval/claims/{claim_id}/status")
@@ -331,14 +335,30 @@ def create_app(settings: Settings | None = None, ctx: Context | None = None, sta
     def list_claims(response: Response, view: str = "work", status: str | None = None, lane: str | None = None,
                     limit: int = 100, offset: int = 0):
         """view=work (default): the open queue, in-flight and failed first, then undecided by lane priority and age.
-        view=decided: recent decisions.  view=all: newest first (optionally status / lane).  Total in X-Total-Count."""
+        view=attention: failed, or a person must check something.  view=processing: queued or being read.
+        view=ready: calculated with no open question.  view=decided: recent decisions.  view=all: newest first (optionally status / lane).  Total in X-Total-Count."""
         limit, offset = max(1, min(limit, 500)), max(0, offset)
+        if view not in (*Repo.VIEWS, "all"):
+            raise HTTPException(400, "view must be one of: " + ", ".join((*Repo.VIEWS, "all")))
         repo = C().repo
         v = None if view == "all" else view
         rows = repo.list_claims(status, limit, offset, lane, view=v)
         flags = repo.flags_for([r["claim_id"] for r in rows])
         response.headers["X-Total-Count"] = str(repo.count_view(v, status))
         return [summary(r, flags) for r in rows]
+
+    @app.get("/api/queue/counts")
+    def queue_counts():
+        """How many claims each queue filter holds."""
+        return C().repo.view_counts()
+
+    @app.get("/api/claims/{claim_id}/agents")
+    def claim_agents(claim_id: str):
+        """The claim's journey as messages between the pipeline's agents, built from its stored record."""
+        out = agents.build(C().repo, claim_id)
+        if out is None:
+            raise HTTPException(404, "unknown claim")
+        return out
 
     @app.get("/api/claims/{claim_id}")
     def get_claim(claim_id: str, wait: bool = True):
@@ -358,6 +378,8 @@ def create_app(settings: Settings | None = None, ctx: Context | None = None, sta
             for p in an["pages"]:
                 p.pop("text", None)
         out["analysis"] = an
+        res = out["result"] or {}
+        out["needs"] = needs.questions(res.get("missing_facts") or [], res.get("fraud_flags") or []) if r["decision"] == "query" else []
         out["outbox"] = [dict(o) for o in c.repo._q("SELECT * FROM outbox WHERE claim_id=?", (claim_id,))]
         out["prescriptions"] = [{k: v for k, v in x.items() if k not in ("patient_lc", "text")} for x in c.repo.kb_for_claim(claim_id)]
         raw = c.repo.intake_for_claim(claim_id)
@@ -617,10 +639,22 @@ def create_app(settings: Settings | None = None, ctx: Context | None = None, sta
         except PermissionError as e:
             raise HTTPException(403, str(e))
 
-    @app.delete("/api/assistant/{sid}")
-    def assistant_reset(sid: str, who: str = Depends(reader)):
+    @app.get("/api/assistant/{sid}/history")
+    def assistant_history(sid: str, who: str = Depends(reader)):
+        """An old chat, for the officer it belongs to, until CHAT_HISTORY_DAYS after its last message."""
         try:
-            _assistant().reset(sid, who)
+            out = _assistant().history(sid, who)
+        except PermissionError as e:
+            raise HTTPException(403, str(e))
+        if out is None:
+            raise HTTPException(404, "this chat has expired or was deleted")
+        return out
+
+    @app.delete("/api/assistant/{sid}")
+    def assistant_reset(sid: str, forget: bool = False, who: str = Depends(reader)):
+        """Clear the conversation's memory; with forget=true delete the chat."""
+        try:
+            (_assistant().delete if forget else _assistant().reset)(sid, who)
         except PermissionError as e:
             raise HTTPException(403, str(e))
         return {"ok": True}
@@ -635,7 +669,7 @@ def create_app(settings: Settings | None = None, ctx: Context | None = None, sta
     buckets: dict[str, list[float]] = {}
 
     def _limit(request: Request, per_min: int = 60) -> None:
-        ip = request.client.host if request.client else "?"
+        ip = f"{request.client.host if request.client else '?'}|{per_min}"      # messages do not use up the allowance for new chats
         now = time.time()
         q = [t for t in buckets.get(ip, []) if now - t < 60]
         if len(q) >= per_min:
@@ -651,9 +685,29 @@ def create_app(settings: Settings | None = None, ctx: Context | None = None, sta
             holder["intake"] = IntakeEngine(c)
         return holder["intake"]
 
+    def _expire_chats() -> None:
+        """At most once an hour per process: hosts without a scheduler still delete old chats."""
+        if time.time() - holder.get("chats_purged", 0) > 3600:
+            holder["chats_purged"] = time.time()
+            try:
+                C().repo.chats_purge(st.chat_history_days)
+            except Exception:
+                pass
+
+    @app.delete("/api/intake/{sid}")
+    def intake_delete(sid: str, request: Request):
+        """Delete a chat. One that was submitted stays with its claim as part of the record."""
+        _limit(request)
+        s = _engine().load(sid)
+        kept = s is not None and C().repo.get_claim(s.claim_id) is not None
+        if s is not None and not kept:
+            C().repo.chat_delete(sid)
+        return {"deleted": s is not None and not kept, "kept_with_claim": s.claim_id if kept else None}
+
     @app.post("/api/intake/start", response_model=IntakeReply)
     def intake_start(request: Request):
         _limit(request, 20)
+        _expire_chats()
         return _engine().start()
 
     @app.post("/api/intake/{sid}/message", response_model=IntakeReply)

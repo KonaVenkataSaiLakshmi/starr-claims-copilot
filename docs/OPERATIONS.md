@@ -29,7 +29,7 @@ Do not put a lifecycle rule on `originals/` or `analysis/`; purge originals only
 `/health` (database, blob backend, queue depth), `/api/metrics`, `/api/analytics`. Alert on: queue depth growing for 15 minutes, `failed` claims, p95 machine turnaround, `GET /api/audit/verify` not intact, Postgres replication lag, bucket errors. Keep an eye on `stats_daily` freshness (`built_at`).
 
 ## Security
-Private subnet for Postgres and the store; encryption at rest (`S3_SSE`, disk encryption for Postgres); TLS to both; least-privilege credentials per service; the only optional outbound call is `LLM_BASE_URL`, which must be in-region.
+Private subnet for Postgres and the store; encryption at rest (`S3_SSE`, disk encryption for Postgres); TLS to both; least-privilege credentials per service; the model call goes to `LLM_BASE_URL`, which must be in-region for real claims.
 
 ## Event relay, assistant and chat
 - **Relay lag**: Control tower > System health > Event relay. `lag` is audit rows not yet published; it grows during a Kafka outage and drains on recovery (cursor only advances on acknowledged batches). Several processes may run the relay; a database lease keeps one active.

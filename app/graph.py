@@ -25,7 +25,8 @@ from rapidfuzz import fuzz
 
 from . import fraud as fraud_mod
 from .claimdoc import analyze_files
-from .llm import LABEL_TOKENS, IncompleteReply, NoLLM, Usage, answer as llm_answer, explain_lines
+from .grounding import rank
+from .llm import LABEL_TOKENS, IncompleteReply, NoLLM, Usage, answer as llm_answer, locate_fields, review_claim
 from .policy import plan_key
 from .rules import Member, adjudicate, decide, parse_iso, pick_config
 
@@ -42,6 +43,8 @@ class ClaimState(TypedDict, total=False):
     reason: str
     ledger: list
     llm_usage: Usage
+    review: dict
+    assisted: list         # fields the model pointed to because the parser missed them
     bill_items: list
     lane: str
     timings: dict
@@ -62,6 +65,27 @@ def _cite(pol, clause: str, cfg: dict) -> dict:
         if r.get("clause", r.get("id")) == clause:
             return {"clause": clause, "policy": f"Rules {cfg['version']}", "text": r.get("text", r.get("id", "")), "page": 0}
     return pol.cite(clause)
+
+
+def _review_facts(s: "ClaimState", pol) -> dict:
+    """What the model needs to judge the clauses. No name, policy number or hospital: it is sent outside."""
+    f, adj, m = s["ca"].fields, s["adj"], s["member"]
+    adm, dis, start = f["admission_date"]["value"], f["discharge_date"]["value"], m.first_policy_start
+    bill = s["ca"].bill
+    room = {k: bill.fields[k].value for k in ("room_type", "room_rate", "room_days") if bill and k in bill.fields}
+    return {"plan": pol.plan if pol else None, "diagnosis": f["diagnosis"]["value"], "procedure": f["procedure"]["value"],
+            "claim type": adj.claim_type, "admitted": adm, "discharged": dis, "first policy start date": start,
+            "days of cover before admission": (adm - start).days if adm and start else None,
+            "months of cover before admission": (adm.year - start.year) * 12 + adm.month - start.month - (adm.day < start.day) if adm and start else None,
+            "age at admission": adj.age_at_admission, "sum insured": m.sum_insured, "room type": room.get("room_type"),
+            "room rent billed per day": room.get("room_rate"), "room days": room.get("room_days")}
+
+
+def _comparable(adj) -> set[str] | None:
+    """Which clauses the engine really decided on. A rejected claim stops at one clause; with facts missing it decided on none."""
+    if adj.missing_facts:
+        return set()
+    return {adj.reject_clause} if adj.reject_clause else None
 
 
 def build_claim_graph(ctx):
@@ -91,8 +115,22 @@ def build_claim_graph(ctx):
             pages.append({"idx": p.index, "file": op.file, "sha": ca.page_hashes[p.index], "doc_type": p.doc_type, "image_key": key,
                           "src_ref": refs[fi], "src_page": pn, "width": op.width, "height": op.height})
         repo.save_pages(s["claim_id"], pages)
-        repo.audit(s["claim_id"], "system", "extracted", {"pages": len(ca.pages), "types": [p.doc_type for p in ca.pages]})
-        return {"row": row, "ca": ca, "timings": dict(ca.timings)}
+        assisted, usage = _recover(ca) if ctx.cfg["model"]["recover_missed_fields"] else ([], Usage())
+        repo.audit(s["claim_id"], "system", "extracted", {"pages": len(ca.pages), "types": [p.doc_type for p in ca.pages], "located_by_model": assisted})
+        return {"row": row, "ca": ca, "timings": dict(ca.timings), "assisted": assisted, "llm_usage": usage}
+
+    def _recover(ca) -> tuple[list[str], Usage]:
+        """Fields the parser missed that the model can point to on a page. The quote gives the place to highlight."""
+        from .extract import Ev
+
+        wanted = [k for k in ("patient_name", "admission_date", "discharge_date", "diagnosis") if not ca.fields[k]["value"]]
+        found, usage = locate_fields(ctx.llm, wanted, [{"page": p.index + 1, "type": p.doc_type, "text": ca.ocr_pages[p.index].text} for p in ca.pages])
+        for k, hit in found.items():
+            i = hit["page"] - 1
+            line = max(ca.ocr_pages[i].lines, key=lambda ln: fuzz.ratio(ln.text.lower(), hit["quote"].lower()))
+            ca.fields[k] = {"value": hit["value"], "ev": Ev(i, line.bbox, line.text, line.conf).asdict(),
+                            "inferred": "found by the AI model, its quote is on the page"}
+        return sorted(found), usage
 
     def member(s: ClaimState) -> ClaimState:
         t = time.perf_counter()
@@ -137,10 +175,14 @@ def build_claim_graph(ctx):
         pol = ctx.policies.get(s["adj"].plan or "")
         clause_texts = pol.clauses if pol else {}
         ledger = [ln.asdict() for ln in s["adj"].lines]
-        explained, usage = explain_lines(ctx.llm, ledger, clause_texts)
+        repo.set_progress(s["claim_id"], "explain", 0, 1)
+        explained, review, usage = review_claim(ctx.llm, ledger, clause_texts, _review_facts(s, pol), compare=_comparable(s["adj"]),
+                                                 sections=s["cfg"]["model"]["review_sections"])
+        first = s["llm_usage"]
+        usage = Usage(usage.input_tokens + first.input_tokens, usage.output_tokens + first.output_tokens)
         for d, ex in zip(ledger, explained):
             d.update(explanation=ex["text"], quotes=ex["quotes"], llm_assisted=ex["assisted"])
-        return {"ledger": ledger, "llm_usage": usage,
+        return {"ledger": ledger, "llm_usage": usage, "review": review,
                 "timings": {**s["timings"], "explain_s": round(time.perf_counter() - t, 3)}}
 
     def triage(s: ClaimState) -> ClaimState:
@@ -148,6 +190,10 @@ def build_claim_graph(ctx):
         lane = "investigate" if s["flags"] else LANES[s["decision"]]
         if lane == "fast_track" and any(getattr(pg, "script", "latin") != "latin" for pg in s["ca"].pages):
             lane = "standard"                      # Hindi pages are read with lower certainty: a person always looks first
+        ctl = s["cfg"]["model"]
+        if lane == "fast_track" and (s["assisted"] or (ctl["disagreement_leaves_fast_track"] and s["review"]["notes"])
+                                     or (ctl["no_review_leaves_fast_track"] and s["review"]["status"] == "unavailable")):
+            lane = "standard"                      # the model found a field, disagrees, or did not answer: a person looks properly
         return {"lane": lane}
 
     def route_after_triage(s: ClaimState) -> str:
@@ -181,7 +227,7 @@ def build_claim_graph(ctx):
             "ledger": s["ledger"], "trace": adj.trace, "flags": [fl.asdict() for fl in flags],
             "plan": adj.plan, "claim_type": adj.claim_type, "age_at_admission": adj.age_at_admission,
             "member_source": s["member"].source, "missing_facts": sorted(set(adj.missing_facts)),
-            "rules_version": s["cfg"]["version"], "lane": s["lane"], "cost_inr": cost["total_inr"],
+            "clause_review": s["review"], "assisted_fields": s["assisted"], "rules_version": s["cfg"]["version"], "lane": s["lane"], "cost_inr": cost["total_inr"],
             "ocr_corrections": [{"label": i["label"], "amount": float(i["amount"])} for i in s["bill_items"] if i.get("corrected")],
             "needs_review": s["lane"] in ("investigate", "reject_review"),
         }
@@ -204,7 +250,8 @@ def build_claim_graph(ctx):
                     [fl.asdict() for fl in flags], s["cfg"]["version"], timings)
         repo.audit(s["claim_id"], "system", "recommended",
                    {"decision": s["decision"], "payable": result["payable_amount"], "flags": result["fraud_flags"],
-                    "rules_version": s["cfg"]["version"], "lane": s["lane"], "reason": s["reason"]})
+                    "rules_version": s["cfg"]["version"], "lane": s["lane"], "reason": s["reason"],
+                    "clause_review": {k: s["review"][k] for k in ("status", "model", "notes")}})
         return {"result": result, "timings": timings}
 
     g = StateGraph(ClaimState)
@@ -313,8 +360,11 @@ def build_copilot_graph(ctx):
             if re.search(rx, q):
                 hits += [c for c in clauses if c in pol.clauses and c not in hits]
         if not hits:
-            scored = sorted(((fuzz.token_set_ratio(q, text.lower()), c) for c, text in pol.clauses.items()), reverse=True)[:2]
-            hits = [c for sc, c in scored if sc >= 30] or [c for _, c in scored[:1]]
+            ids = list(pol.clauses)
+            hits = [ids[i] for share, i in rank(q, [pol.clauses[c] for c in ids])[:2] if share >= 0.5]
+        if not hits:
+            return {"answer": f"I don't know. I could not find that in the {pol.title} policy wording. Which rule do you mean: room rent, co-pay, "
+                              "waiting periods, sub-limits, non-payable items or exclusions?", "citations": [], "detail": {"mode": "unknown"}}
         hits = hits[:3]
         return {"answer": "\n".join(f"Clause {c} ({pol.title}): {pol.clauses[c]}" for c in hits),
                 "citations": [pol.cite(c) for c in hits]}
@@ -378,7 +428,7 @@ def build_copilot_graph(ctx):
     def doc_node(s: CopilotState) -> CopilotState:
         d = load(s["claim_id"])
         pages = [{"page": p["idx"] + 1, "type": p["doc_type"], "text": p["text"]} for p in d["analysis"]["pages"]]
-        out = llm_answer(ctx.llm, s["question"], {"pages": pages, "fields": d["result"]["fields"]})
+        out = llm_answer(ctx.llm, s["question"], {"pages": pages, "fields": d["result"]["fields"], "min_match": ctx.cfg["model"]["answer_min_match"]})
         return {"answer": out["answer"], "citations": [{"page": c} for c in out["citations"]],
                 "cost_inr": s.get("cost_inr", 0) + out["usage"].cost_inr(*ctx.llm.inr_per_mtok), "detail": {"mode": out["mode"], "grounded": out["grounded"]}}
 

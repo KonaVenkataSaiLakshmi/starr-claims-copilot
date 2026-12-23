@@ -5,6 +5,8 @@
               file submitted twice) is deleted only when no unpurged claim still references it.
   derived     page JPEGs and OCR results. Regenerable from the original, so they are a cache with a short TTL
               (pages 90 days, OCR 14 days). A page that is needed again is re-rendered on demand.
+  chats       claimant and assistant conversations: CHAT_HISTORY_DAYS after the last message (default 30), except a chat that
+              became a claim, which is part of that claim's record.
   evidence    results, analysis documents, audit chain. Never deleted by this job.
 
 Run `python -m app.retention [--dry-run]` from cron / a scheduled container, or set RETENTION_INTERVAL_H on workers.
@@ -65,6 +67,8 @@ def run_retention(ctx, now: float | None = None, dry_run: bool = False) -> dict:
                     repo.audit(cid, "retention", "retention.purged", {"originals": deleted, "older_than_days": st.retain_originals_days})
             if dry_run:
                 break                        # a dry run would loop forever on the same batch
+
+    out["chats_deleted"] = repo.chats_purge(st.chat_history_days, dry_run)
 
     if not dry_run:
         out["audit_checkpoint"] = repo.audit_checkpoint()

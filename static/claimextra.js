@@ -36,7 +36,6 @@ function jsonTree(value, opts = {}) {
   paint();
   return h("div", { class: "jt-wrap" }, bar, root);
 }
-const outcomeBadge = o => o ? h("span", { class: "badge b-" + (o === "full" ? "approve" : o) }, o.toUpperCase()) : h("span", { class: "muted" }, "-");
 
 function extraPanels(id, show) {
   const rep = () => api(`/api/claims/${encodeURIComponent(id)}/report`);

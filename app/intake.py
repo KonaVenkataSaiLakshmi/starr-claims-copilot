@@ -270,7 +270,7 @@ class IntakeEngine:
         self.repo.intake_put(st.session_id, st.claim_id, st.model_dump_json())
 
     def load(self, session_id: str) -> IntakeState | None:
-        raw = self.repo.intake_get(session_id)
+        raw = self.repo.intake_get(session_id, self.ctx.settings.chat_history_days)
         return IntakeState.model_validate_json(raw) if raw else None
 
     def start(self) -> IntakeReply:

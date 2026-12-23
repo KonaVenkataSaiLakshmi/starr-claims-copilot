@@ -119,6 +119,7 @@ jobs:
           LLM_MODEL: ${{ vars.LLM_MODEL }}
           LLM_BASE_URL: ${{ vars.LLM_BASE_URL }}
           ENABLE_EVAL_API: ${{ vars.ENABLE_EVAL_API }}
+          PUBLIC_BASE_URL: ${{ vars.PUBLIC_BASE_URL }}
           SOAP_PUSH_DECISIONS: ${{ vars.SOAP_PUSH_DECISIONS }}
         run: |
           missing=()
@@ -130,7 +131,7 @@ jobs:
             exit 1
           fi
           for name in SOAP_URL SOAP_USER SOAP_PASSWORD AZURE_DI_ENDPOINT AZURE_DI_KEY DATABASE_URL OFFICER_TOKEN LLM_API_KEY \
-                      LLM_PROVIDER LLM_MODEL LLM_BASE_URL ENABLE_EVAL_API SOAP_PUSH_DECISIONS; do
+                      LLM_PROVIDER LLM_MODEL LLM_BASE_URL ENABLE_EVAL_API PUBLIC_BASE_URL SOAP_PUSH_DECISIONS; do
             if [ -z "${!name}" ]; then echo "skip $name (not set in GitHub)"; continue; fi
             # stdin keeps the value out of the process list and the log
             printf '%s' "${!name}" | vercel env add "$name" --environment production --sensitive --force --yes >/dev/null

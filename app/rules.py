@@ -12,6 +12,7 @@ All arithmetic is Decimal; only the final claim total is rounded (half-up) to wh
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
@@ -103,17 +104,67 @@ def load_config(rules_dir: Path, version: str = "latest") -> dict:
     if not files:
         raise FileNotFoundError(f"no rules files in {rules_dir}")
     chosen = files[-1] if version == "latest" else next(f for f in files if yaml.safe_load(f.read_text())["version"] == version)
-    cfg = yaml.safe_load(chosen.read_text())
-    cfg["_file"] = chosen.name
+    return _load(chosen)
+
+
+MODEL_DEFAULTS = {"review_sections": ["3", "4", "5", "6"], "disagreement_leaves_fast_track": True, "no_review_leaves_fast_track": True,
+                  "recover_missed_fields": True, "answer_min_match": 0.5}
+_MATCH = {"keywords", "match", "weak", "unless"}
+_ALLOWED = {
+    "rules file": {"version", "effective_from", "summary", "proportional_categories", "non_payable_categories", "decision", "claim_types", "accident_keywords",
+                   "excluded_keywords", "accident", "excluded", "extra_copay_rules", "model"},
+    "decision": {"approve_if_payable_ratio_at_least", "approve_cuts_allowed"},
+    "claim type": {"id", "sublimit_clause", "eyes_default", "specific_waiting"} | _MATCH,
+    "co-pay rule": {"id", "clause", "pct", "when", "text"},
+    "co-pay condition": {"plan", "claim_type", "min_age", "max_age"},
+    "model": set(MODEL_DEFAULTS), "accident": _MATCH, "excluded": _MATCH,
+}
+
+
+def _load(path: Path) -> dict:
+    """Read and check one rules file. A misspelt setting is an error at start-up, not a rule that silently does nothing."""
+    cfg = yaml.safe_load(path.read_text())
+
+    def check(kind: str, d: dict) -> None:
+        if bad := set(d) - _ALLOWED[kind]:
+            raise ValueError(f"{path.name}: unknown setting in {kind}: {', '.join(sorted(bad))}")
+        for k in {"match", "weak", "unless"} & set(d):
+            try:
+                re.compile(d[k])
+            except re.error as e:
+                raise ValueError(f"{path.name}: bad pattern in {kind} {d.get('id', '')}: {e}") from None
+
+    check("rules file", cfg)
+    check("decision", cfg["decision"])
+    for ct in cfg["claim_types"]:
+        check("claim type", ct)
+    ids = [ct["id"] for ct in cfg["claim_types"]]
+    if "inpatient" not in ids or len(ids) != len(set(ids)):
+        raise ValueError(f"{path.name}: claim types need an \"inpatient\" entry and no repeated id")
+    for r in cfg.get("extra_copay_rules") or []:
+        check("co-pay rule", r)
+        check("co-pay condition", r.get("when") or {})
+        if (t := (r.get("when") or {}).get("claim_type")) and t not in ids:
+            raise ValueError(f"{path.name}: co-pay rule {r['id']} names an unknown claim type: {t}")
+    for k in ("accident", "excluded", "model"):
+        check(k, cfg.get(k) or {})
+    cfg["model"] = {**MODEL_DEFAULTS, **(cfg.get("model") or {})}
+    cfg["_file"] = path.name
     return cfg
+
+
+def text_matches(rule: dict | None, text: str) -> bool:
+    """`match` or any `keywords` is enough; `weak` counts only when `unless` is absent. Ignores case."""
+    if not rule:
+        return False
+    found = lambda k: bool(rule.get(k)) and re.search(rule[k], text, re.I) is not None
+    return any(k in text.lower() for k in rule.get("keywords") or []) or found("match") or (found("weak") and not found("unless"))
 
 
 def load_all_configs(rules_dir: Path) -> list[dict]:
     out = []
     for f in sorted(rules_dir.glob("*.yaml")):
-        c = yaml.safe_load(f.read_text())
-        c["_file"] = f.name
-        out.append(c)
+        out.append(_load(f))
     return sorted(out, key=lambda c: (str(c.get("effective_from", "")), c["version"]))
 
 
@@ -153,7 +204,7 @@ def add_months(d: date, months: int) -> date:
 def detect_claim_type(cfg: dict, diagnosis: str | None, procedure: str | None) -> dict:
     hay = f"{diagnosis or ''} {procedure or ''}".lower()
     for ct in cfg["claim_types"]:
-        if any(k in hay for k in ct.get("keywords", [])):
+        if text_matches(ct, hay):
             return ct
     return next(ct for ct in cfg["claim_types"] if ct["id"] == "inpatient")
 
@@ -178,6 +229,8 @@ def adjudicate(
     trace: list[str] = []
     cited: set[str] = set()
     missing = list(member.missing)
+    if not items or billed <= 0:                       # an unread bill is unknown, not worth zero
+        missing.append("bill_amounts")
 
     pk = plan_key(member.plan)
     pol = policies.get(pk) if pk else None
@@ -193,13 +246,18 @@ def adjudicate(
     elif printed_age is not None:
         age = printed_age
 
+    if not (member.first_policy_start is None and member.assume_waiting_ok) and adm is None:
+        missing.append("admission_date")               # without it no waiting period can be checked
+    if not diagnosis:
+        missing.append("diagnosis")                    # decides exclusions, waiting periods and sub-limits
+
     # ---- non-payable exclusions (5.2) and waiting periods (3.1, 3.2): claim not payable
     hay = f"{diagnosis or ''} {procedure or ''}".lower()
     reject_reason = reject_clause = None
-    if any(k in hay for k in cfg.get("excluded_keywords", [])):
+    if text_matches(cfg.get("excluded") or {"keywords": cfg.get("excluded_keywords")}, hay):
         reject_reason, reject_clause = "Excluded treatment (cosmetic / self-inflicted)", "5.2"
     start = member.first_policy_start
-    accident = any(k in hay for k in cfg.get("accident_keywords", []))
+    accident = text_matches(cfg.get("accident") or {"keywords": cfg.get("accident_keywords")}, hay)
     if start is None and member.assume_waiting_ok:
         trace.append("3.1/3.2: waiting periods NOT evaluated (first policy start unavailable; assumed eligible)")
     if reject_reason is None and ct.get("specific_waiting") and not (start is None and member.assume_waiting_ok):
@@ -295,6 +353,8 @@ def adjudicate(
             continue
         if w.get("min_age") is not None and (age is None or age < w["min_age"]):
             continue
+        if w.get("max_age") is not None and (age is None or age > w["max_age"]):
+            continue
         applied.append((rule.get("clause", rule["id"]), Decimal(str(rule["pct"]))))
     for clause, p in applied:
         new_total = rnd(total * (Decimal(100) - p) / Decimal(100))
@@ -334,7 +394,9 @@ def decide(adj: Adjudication, fraud_flags: list[str], cfg: dict, billed_total: D
         return "reject", f"{adj.reject_reason} (clause {adj.reject_clause})"
     if adj.payable <= 0:
         return "reject", "Nothing payable after policy deductions"
-    if billed_total > 0 and adj.payable / billed_total >= thr:
+    allowed = cfg["decision"].get("approve_cuts_allowed")
+    other = sorted({c for ln in adj.lines if ln.payable < ln.billed for c in ln.clauses} - set(allowed), key=_clause_key) if allowed is not None else []
+    if billed_total > 0 and adj.payable / billed_total >= thr and not other:
         return "approve", "Payable as per policy"
     return "partial", "; ".join(
         t.split(": ", 1)[1] if ": " in t else t for t in adj.trace if t[:3] in {"4.2", "4.3", "6.1"} or t.startswith("5.1")

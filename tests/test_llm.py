@@ -7,7 +7,7 @@ import pytest
 from app.graph import classify_intent
 from app.config import Settings
 from app.llm import (AnthropicLLM, IncompleteReply, NoLLM, OpenAICompatLLM, answer, cross_check_policy, explain_lines,
-                     make_llm)
+                     make_llm, review_claim)
 
 LINE = {"label": "Room rent", "billed": 9000, "payable": 5000, "reason": "Capped at 5,000 per day.", "clauses": ["4.1"]}
 CLAUSES = {"4.1": "Room rent is limited to INR 5,000 per day."}
@@ -97,6 +97,54 @@ def test_a_claim_is_one_call_and_skipped_lines_keep_the_engine_reason():
     llm = fake(good(json.dumps({"lines": [{"n": 1, **SAID}, {"n": 0, **SAID}, {"n": 9, **SAID}]})))
     out, _ = explain_lines(llm, lines, CLAUSES)
     assert len(llm.sent) == 1 and [x["assisted"] for x in out] == [False, True, False] and out[2]["text"] == "Engine words."
+
+
+WAIT = {**CLAUSES, "1.1": "Hospitalisation means 24 hours.", "3.2": "Treatment of cataract is payable only after 24 months of cover."}
+FACTS = {"diagnosis": "Cataract", "months of cover before admission": 6}
+
+
+def reading(c, applies, why, quote=""):
+    return {"id": c, "applies": applies, "why": why, "quote": quote}
+
+
+def test_every_claim_gets_a_clause_review_even_with_nothing_deducted():
+    llm = fake(good(json.dumps({"clauses": [reading("4.1", False, "The room is within the limit.", "limited to INR 5,000 per day"),
+                                            reading("3.2", True, "Only 6 months of cover, 24 are needed.", "payable only after 24 months"),
+                                            reading("1.1", True, "Not one of the clauses asked about.", "24 hours")]})))
+    _, rv, usage = review_claim(llm, [{**LINE, "clauses": []}], WAIT, FACTS)
+    assert len(llm.sent) == 1 and rv["status"] == "done" and usage.output_tokens == 40
+    assert [(c["clause"], c["applies"], c["agrees"]) for c in rv["clauses"]] == [("3.2", True, False), ("4.1", False, True)]
+    assert len(rv["notes"]) == 1 and "clause 3.2" in rv["notes"][0]
+    sent = llm.sent[0]["messages"][0]["content"]
+    assert "months of cover before admission: 6" in sent and "Clause 1.1" not in sent
+
+
+@pytest.mark.parametrize("bad", [reading("4.1", True, "Room is capped.", "limited to INR 9,000 for everyone"), reading("4.1", True, "Room is capped."),
+                                 reading("4.1", False, "The limit is 7,777.", "limited to INR 5,000 per day"), reading("4.1", "yes", "Room is capped.")])
+def test_clause_reading_that_cannot_be_checked_is_not_shown(bad):
+    _, rv, _ = review_claim(fake(good(json.dumps({"clauses": [bad]}))), [LINE], CLAUSES, {})
+    assert rv["status"] == "unavailable" and rv["clauses"] == [] and rv["notes"] == []
+
+
+def test_only_clauses_the_engine_decided_on_are_compared():
+    llm = fake(good(json.dumps({"clauses": [reading("4.1", False, "Room is within the limit."), reading("3.2", None, "Start date is unknown.")]})))
+    _, rv, _ = review_claim(llm, [LINE], WAIT, {}, compare={"3.2"})
+    assert [c["agrees"] for c in rv["clauses"]] == [None, None] and rv["notes"] == []
+
+
+def test_review_says_so_when_there_is_no_model_or_no_answer():
+    assert review_claim(NoLLM(), [LINE], CLAUSES, {})[1]["status"] == "not_configured"
+    assert review_claim(fake(), [LINE], {}, {})[1]["status"] == "no_policy"
+    out, rv, _ = review_claim(fake(status=529), [LINE], CLAUSES, {})
+    assert rv["status"] == "unavailable" and out[0]["text"] == LINE["reason"]
+
+
+@pytest.mark.parametrize("pause,calls", [("3", 2), ("600", 1)])
+def test_review_waits_once_for_a_short_rate_limit(monkeypatch, pause, calls):
+    llm, slept = groq(status=429, headers={"retry-after": pause}), []
+    monkeypatch.setattr("app.llm.time.sleep", lambda s: (slept.append(s), setattr(llm, "blocked_until", 0)))
+    assert review_claim(llm, [LINE], CLAUSES, {})[1]["status"] == "unavailable"
+    assert len(llm.sent) == calls and len(slept) == calls - 1
 
 
 # ------------------------------------------------------------------ Groq

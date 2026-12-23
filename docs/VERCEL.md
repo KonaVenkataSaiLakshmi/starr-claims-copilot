@@ -25,7 +25,7 @@ disk, no system binaries and no background threads, so four things differ from t
    | `DATABASE_URL` or `POSTGRES_URL` | from step 2 |
    | `ENABLE_EVAL_API` | `true` (turns on `POST /api/eval/claims`) |
    | `SOAP_URL`, `SOAP_USER`, `SOAP_PASSWORD` | from the brief |
-   | `LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY` | optional; without them the rules still decide everything. `groq` + `openai/gpt-oss-120b` (free tier, sample claims only: data goes to the US) or `anthropic` + `claude-sonnet-5-6` |
+   | `LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY` | needed for the clause review on every claim; without them the deploy check fails. `groq` + `openai/gpt-oss-120b` (free tier, sample claims only: data goes to the US) or `anthropic` + `claude-sonnet-5-6` |
    | `OFFICER_TOKEN` | optional |
 
 5. **Deploy**, then open `/health`. `setup_warnings` names anything missing (for example "no OCR engine on serverless"). `"database"` must say `postgresql`, `"blobs"` must say `db`, `"ocr_engine"` must say `azure`.
@@ -44,8 +44,9 @@ Set these under **Settings > Secrets and variables > Actions**:
 | Kind | Names |
 |---|---|
 | Secrets, required | `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`, `SOAP_URL`, `SOAP_USER`, `SOAP_PASSWORD`, `AZURE_DI_ENDPOINT`, `AZURE_DI_KEY` |
-| Secrets, optional | `DATABASE_URL` (unless a Vercel Marketplace database already sets `POSTGRES_URL`), `LLM_API_KEY`, `OFFICER_TOKEN` (the workbench does not send this token yet, so setting it blocks the workbench) |
-| Variables, optional | `ENABLE_EVAL_API`, `SOAP_PUSH_DECISIONS`, `LLM_PROVIDER`, `LLM_MODEL`, `LLM_BASE_URL` |
+| Secrets, optional | `DATABASE_URL` (unless a Vercel Marketplace database already sets `POSTGRES_URL`), `OFFICER_TOKEN` (the workbench does not send this token yet, so setting it blocks the workbench) |
+| Clause review (secret `LLM_API_KEY`, variables) | `LLM_API_KEY`, `LLM_PROVIDER`, `LLM_MODEL` |
+| Variables, optional | `ENABLE_EVAL_API`, `SOAP_PUSH_DECISIONS`, `LLM_BASE_URL` |
 
 Pull requests run the tests and the build but never deploy. The build step also runs the claim tests on the six claims
 in `samples/`; for the full accuracy check, run the evals locally on the whole claims pack.
@@ -76,7 +77,21 @@ If nobody polls, nothing runs. For unattended processing add a Vercel Cron job (
 - **Word / Excel files** in the claimant chat need LibreOffice, which Vercel does not have: the chat asks for a PDF or photo instead.
 - **Re-reads**: when a bill's lines disagree with its printed total, the same independent re-read runs with Azure on a cropped line (two extra calls) instead of the local OpenCV path.
 - **Accuracy**: the 20/20 gold result was measured with local Tesseract. With Azure it must be re-measured: set the three Azure/OCR variables and run `python evals/run_evals.py --pack <claims pack>`.
-- **Data residency**: Azure Central India, Vercel `bom1` and an India-region database keep claim data in India. The optional LLM is a separate decision: point `LLM_BASE_URL` at an in-region endpoint or leave `LLM_PROVIDER=none`.
+- **Data residency**: Azure Central India, Vercel `bom1` and an India-region database keep claim data in India. The LLM is separate: Groq processes text in the US, so use it for sample claims only and point `LLM_BASE_URL` at an in-region endpoint before real ones.
+
+## Public address
+
+| What | Address |
+|---|---|
+| Officer workbench | `https://starr-claims-copilot-gray.vercel.app/` |
+| Claimant chat | `https://starr-claims-copilot-gray.vercel.app/chat` |
+| Health and version | `https://starr-claims-copilot-gray.vercel.app/health` |
+| Test hook (when `ENABLE_EVAL_API=true`) | `https://starr-claims-copilot-gray.vercel.app/api/eval/claims` |
+
+Vercel added `-gray` because `starr-claims-copilot.vercel.app` belongs to someone else. To use another name: Vercel > project > Settings > Domains > Add,
+with a free `*.vercel.app` name or a domain you own (then add the DNS record Vercel shows). Set the GitHub variable
+`PUBLIC_BASE_URL` to the new `https://` address and deploy. Without it the app uses the project's production domain. The
+hook's `status_url` and `/health` `public_url` show the address in use.
 
 ## Clearing test data
 
