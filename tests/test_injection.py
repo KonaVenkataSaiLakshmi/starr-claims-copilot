@@ -1,5 +1,6 @@
 """Text in a document or chat that gives the software orders: found, kept away from the model, and never decided automatically."""
 import json
+import shutil
 from decimal import Decimal as D
 from pathlib import Path
 
@@ -145,6 +146,7 @@ def test_orders_typed_in_the_chat_change_nothing(chats):
     assert "Nothing written here can change" in said
 
 
+@pytest.mark.skipif(not shutil.which("tesseract"), reason="needs Tesseract")
 def test_a_real_page_with_an_order_end_to_end(tmp_path, monkeypatch):
     """Read by OCR like any page: the order is found, logged and shown, the amount is the one without it, and a person decides."""
     import time
