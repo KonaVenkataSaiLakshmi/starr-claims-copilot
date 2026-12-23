@@ -254,7 +254,7 @@ The live demo needs no user name or password.
 | To act as | Do this |
 |---|---|
 | Officer | open the [workbench](https://starr-claims-copilot-gray.vercel.app) and pick **Pilot officer 1** to **5** at the top right. The name is recorded with every decision |
-| Claimant | open the [claimant chatbot](https://starr-claims-copilot-gray.vercel.app/chat) and give a sample claim id with its policy number, such as `CLM035 STH2403219` |
+| Claimant | open the [claimant chatbot](https://starr-claims-copilot-gray.vercel.app/chat), send a policy number from [the sample list](samples/claims_index.json) and the files of that claim from `samples/claims`. Later, ask for the status with the claim id and policy number |
 | Automated test | call [the test hook](#api-and-test-hook); it needs no key |
 
 For the policy core, use the sandbox login from the brief in `SOAP_USER` and `SOAP_PASSWORD`. It is not kept in this repository.
