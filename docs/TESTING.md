@@ -14,7 +14,7 @@ python evals/reject.py --pack <claims pack>             # rejections and the lim
 python scripts/bench_db.py --claims 200000 --audit 400000   # DB scale (needs DATABASE_URL, PostgreSQL)
 ```
 
-## Automated tests (364)
+## Automated tests (365)
 
 | File | What it proves |
 |---|---|

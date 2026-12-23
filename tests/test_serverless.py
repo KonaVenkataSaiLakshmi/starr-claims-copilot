@@ -1,6 +1,7 @@
 """Vercel readiness: database-backed object store, Azure OCR reader, polling-driven processing, no tesseract/pdftoppm/cv2 needed."""
 import json
 import os
+import re
 import shutil
 import time
 from pathlib import Path
@@ -313,3 +314,16 @@ def test_evaluation_reports_are_deployed_to_vercel():
     fn = json.loads((root / "vercel.json").read_text())["functions"]["api/index.py"]
     assert "evals/reports/**" in fn["includeFiles"] and "evals/**" not in fn["excludeFiles"]
     assert "evals" not in (root / ".vercelignore").read_text().split()
+
+
+def test_pages_show_the_logo(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.config import Settings
+    from app.main import create_app
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    c = TestClient(create_app(Settings(), start_worker=False))
+    for page in ("/", "/chat"):
+        html = c.get(page).text
+        icons = re.findall(r'"(/static/(?:logo|favicon|apple)[^"]+)"', html)
+        assert len(icons) == 4 and all("?v=" in i and c.get(i).status_code == 200 for i in icons), page

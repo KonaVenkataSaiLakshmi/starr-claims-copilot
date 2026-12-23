@@ -7,6 +7,8 @@
 - **Copilot tab**: example questions to click; "bill gap?" is understood; each answer says whether the AI model, the stored record or a word search gave it.
 - Fixed: correct answers from the AI model were thrown away when it wrote its source as 【p.1】 or used special hyphens and spaces, or named no page. In the last case code now finds the page, or drops the answer.
 - Fixed: "who is the treating doctor?" opened the prescriptions. It is now answered from the pages.
+- A logo in the browser tab, both page headers and the README.
+- The newest chat answer is no longer hidden behind the suggestion buttons.
 - README: buttons, architecture at the top, walkthrough questions; every picture recorded on the live site with the language model connected.
 
 ## Decisions explained, no review skipped, rejections measured (23 Dec)

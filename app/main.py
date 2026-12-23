@@ -965,7 +965,7 @@ def create_app(settings: Settings | None = None, ctx: Context | None = None, sta
                 return r
 
         def page(name: str) -> Response:
-            html = re.sub(r'"(/static/[\w.-]+\.(?:js|css))"', rf'"\1?v={stamp}"', (static / name).read_text(encoding="utf-8"))
+            html = re.sub(r'"(/static/[\w.-]+\.(?:js|css|svg|png))"', rf'"\1?v={stamp}"', (static / name).read_text(encoding="utf-8"))
             return Response(html, media_type="text/html; charset=utf-8", headers={"Cache-Control": "no-cache"})
 
         app.mount("/static", Stamped(directory=static), name="static")
