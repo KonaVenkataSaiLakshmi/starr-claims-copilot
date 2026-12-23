@@ -112,6 +112,14 @@ def test_the_officer_finds_claims_by_any_of_the_three(chats, text, want):
     assert sorted(got) == sorted(want) and not options
 
 
+@pytest.mark.parametrize("text,asks", [("which hospital treated this patient?", True), ("who is the treating doctor", True), ("CLM031 which hospital", True), ("how old is the patient", True),
+                                       ("what about CLM031", False), ("CLM031", False), ("Mohan Das", False)])
+def test_a_question_goes_to_the_documents_and_a_name_opens_the_claim(chats, text, asks):
+    from app import skills as sk
+    assert chats.officer._asks_more(text, ["CLM031"]) is asks
+    assert "prescriptions" not in [k.name for k in sk.REGISTRY.values() if any(p.search(text) for p in k.patterns)]
+
+
 @pytest.mark.parametrize("text", ["CLM999", "STH9999999"])
 def test_an_unknown_claim_or_policy_is_said_plainly(chats, text):
     from app.assistant import Memory

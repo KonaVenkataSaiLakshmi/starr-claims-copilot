@@ -73,7 +73,7 @@ def _med_line(m: dict) -> str:
     return f"• {txt}  [line as scanned: “{m['raw']}”]{flags}"
 
 
-@skill("prescriptions", "What was prescribed (from the prescription knowledge base), doctor, hospital, and the pharmacy lines on the bill", [r"prescri|medicin|medication|dosage|\brx\b|\bdrugs?\b|pharmacy|tablet|\bdoctor\b|\bdr\b"], priority=18)
+@skill("prescriptions", "What was prescribed (from the prescription knowledge base), doctor, hospital, and the pharmacy lines on the bill", [r"prescri|medicin|medication|dosage|\brx\b|\bdrugs?\b|pharmacy|tablet"], priority=18)
 def prescriptions(sc):
     rows = sc.ctx.repo.kb_for_claim(sc.claim_id)
     r = sc.report(sc.claim_id)
