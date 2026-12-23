@@ -29,6 +29,7 @@ from .claimdoc import analyze_files
 from .grounding import rank
 from .llm import LABEL_TOKENS, IncompleteReply, NoLLM, Usage, answer as llm_answer, locate_fields, review_claim
 from .policy import plan_key
+from .injection import scan
 from .rules import AUTO_OFFICER, Member, adjudicate, decide, parse_iso, pick_config, why_a_person
 
 
@@ -47,6 +48,7 @@ class ClaimState(TypedDict, total=False):
     review: dict
     assisted: list         # fields the model pointed to because the parser missed them
     bill_items: list
+    orders: list           # text on the pages that tries to instruct the software (app/injection.py)
     lane: str
     timings: dict
     result: dict
@@ -118,9 +120,12 @@ def build_claim_graph(ctx):
             pages.append({"idx": p.index, "file": op.file, "sha": ca.page_hashes[p.index], "doc_type": p.doc_type, "image_key": key,
                           "src_ref": refs[fi], "src_page": pn, "width": op.width, "height": op.height})
         repo.save_pages(s["claim_id"], pages)
+        orders = [hit for p in ca.pages for hit in scan(ca.ocr_pages[p.index].text, p.index + 1)]
+        if orders:
+            repo.audit(s["claim_id"], "system", "security.instructions_in_document", {"found": orders[:10]})
         assisted, usage = _recover(ca) if ctx.cfg["model"]["recover_missed_fields"] else ([], Usage())
         repo.audit(s["claim_id"], "system", "extracted", {"pages": len(ca.pages), "types": [p.doc_type for p in ca.pages], "located_by_model": assisted})
-        return {"row": row, "ca": ca, "timings": dict(ca.timings), "assisted": assisted, "llm_usage": usage}
+        return {"row": row, "ca": ca, "timings": dict(ca.timings), "assisted": assisted, "orders": orders, "llm_usage": usage}
 
     def _recover(ca) -> tuple[list[str], Usage]:
         """Fields the parser missed that the model can point to on a page. The quote gives the place to highlight."""
@@ -194,7 +199,7 @@ def build_claim_graph(ctx):
         if lane == "fast_track" and any(getattr(pg, "script", "latin") != "latin" for pg in s["ca"].pages):
             lane = "standard"                      # Hindi pages are read with lower certainty: a person always looks first
         ctl = s["cfg"]["model"]
-        if lane == "fast_track" and (s["assisted"] or (ctl["disagreement_leaves_fast_track"] and s["review"]["notes"])
+        if lane == "fast_track" and (s["assisted"] or s["orders"] or (ctl["disagreement_leaves_fast_track"] and s["review"]["notes"])
                                      or (ctl["no_review_leaves_fast_track"] and s["review"]["status"] == "unavailable")):
             lane = "standard"                      # the model found a field, disagrees, or did not answer: a person looks properly
         return {"lane": lane}
@@ -230,12 +235,12 @@ def build_claim_graph(ctx):
             "ledger": s["ledger"], "trace": adj.trace, "flags": [fl.asdict() for fl in flags],
             "plan": adj.plan, "claim_type": adj.claim_type, "age_at_admission": adj.age_at_admission,
             "member_source": s["member"].source, "missing_facts": sorted(set(adj.missing_facts)),
-            "clause_review": s["review"], "assisted_fields": s["assisted"], "rules_version": s["cfg"]["version"], "lane": s["lane"], "cost_inr": cost["total_inr"],
+            "clause_review": s["review"], "assisted_fields": s["assisted"], "document_instructions": s["orders"][:10], "rules_version": s["cfg"]["version"], "lane": s["lane"], "cost_inr": cost["total_inr"],
             "ocr_corrections": [{"label": i["label"], "amount": float(i["amount"])} for i in s["bill_items"] if i.get("corrected")],
             "needs_review": s["lane"] in ("investigate", "reject_review"),
         }
         result["person_needed"] = why_a_person(s["decision"], adj, s["cfg"], billed=Decimal(str(tb or 0)), review=s["review"], assisted=s["assisted"],
-                                               member_source=s["member"].source, latin=all(getattr(p, "script", "latin") == "latin" for p in ca.pages), flags=flags)
+                                               member_source=s["member"].source, latin=all(getattr(p, "script", "latin") == "latin" for p in ca.pages), flags=flags, orders=s["orders"])
         from . import outcome as outcome_mod
         result["outcome"] = outcome_mod.build(tb, adj.payable, s["decision"], s["reason"], result["fraud_flags"], sorted(set(adj.missing_facts)))
         analysis = {

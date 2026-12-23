@@ -56,7 +56,7 @@ aside h3{margin:0 0 10px;font-size:14px;text-transform:uppercase;letter-spacing:
 </head>
 <body>
 <header><button type="button" id="pastBtn">Chats</button><b>Starr Health</b><small id="modeTxt">Claim assistant</small>
-  <label id="offBox" hidden style="margin-left:18px;font-size:13px;cursor:pointer"><input type="checkbox" id="offMode"> Officer mode: look up claims by patient name or claim id</label>
+  <label id="offBox" hidden style="margin-left:18px;font-size:13px;cursor:pointer"><input type="checkbox" id="offMode"> Officer mode: look up any claim by patient name, policy number or claim id</label>
   <a href="/">Officer workbench</a></header>
 <main>
   <nav class="past" id="past" aria-label="Earlier chats"></nav>
@@ -76,7 +76,7 @@ aside h3{margin:0 0 10px;font-size:14px;text-transform:uppercase;letter-spacing:
     <div id="prog" hidden><div class="bar"><div id="pbar" style="width:0"></div></div><div id="ptxt" class="priv"></div></div>
     <div id="ck"></div>
     <div class="ref" id="ref"></div>
-    <div class="priv">What you type is shown to the claims officer as “declared”. Amounts are always taken from your bill, not from what you type. Your documents stay in India and are seen only by Starr claims staff.</div>
+    <div class="priv">What you type is shown to the claims officer as “declared”. Amounts are always taken from your bill, not from what you type. <span id="dataNote"></span></div>
   </aside>
 </main>
 <div id="lightbox" onclick="this.classList.remove('on');this.innerHTML=''"></div>
@@ -87,6 +87,7 @@ const $=s=>document.querySelector(s);
 let sid=localStorage.getItem('starr_sid'),staged=[],poll=null,shown=0,busy=false;
 const esc=s=>String(s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
 const shownDocs=new Set();
+fetch('/health').then(r=>r.json()).then(j=>{$('#dataNote').textContent=j.data_notice||''}).catch(()=>{});
 function view(i,isImg){const u=`/api/intake/${sid}/docs/${i}`,lb=$('#lightbox');lb.innerHTML=isImg?`<img src="${u}" alt="">`:`<iframe src="${u}" title="Preview"></iframe>`;lb.classList.add('on')}
 function card(d,i){const isImg=d.kind==='image';const el=document.createElement('div');el.className='att-card';
   el.innerHTML=`<img src="/api/intake/${sid}/docs/${i}/thumb" alt="Preview of ${esc(d.name)}" loading="lazy"><div class="meta"><b title="${esc(d.name)}">${esc(d.name)}</b><small>${d.pages} page${d.pages===1?'':'s'}${d.kind==='converted'?' · converted to PDF':''} · ${(d.bytes/1024).toFixed(0)} KB</small><div><a data-v>Preview</a><a href="/api/intake/${sid}/docs/${i}?download=1" download>Download</a></div></div>`;
@@ -110,8 +111,9 @@ function runWaiting(){if(working)return;working=true;fetch('/api/work',{method:'
 async function refresh(){const id=sid;if(busy||!id)return;try{const r=await fetch(`/api/intake/${id}`);if(r.ok){const j=await r.json();if(id===sid&&!inOfficer())render(j)}}catch(e){}}
 async function start(){
   if(sid){const h=await fetch(`/api/intake/${sid}/history`);if(h.ok){const old=await h.json();old.forEach(m=>add(m.role==='user'?'me':'bot',m.text));const first=old.find(m=>m.role==='user');if(first&&!Chats.get('claim',sid))Chats.touch('claim',sid,first.text);const r=await fetch(`/api/intake/${sid}`);if(r.ok){const j=await r.json();j.messages=[];render(j);return}}}
-  const r=await fetch('/api/intake/start',{method:'POST'});const j=await r.json();sid=j.session_id;localStorage.setItem('starr_sid',sid);render(j)
+  render(await open_())
 }
+async function open_(){const r=await fetch('/api/intake/start',{method:'POST'});if(!r.ok)throw new Error('start');const j=await r.json();sid=j.session_id;localStorage.setItem('starr_sid',sid);return j}
 // ---- earlier chats: claims filed here and, in officer mode, assistant chats
 const inOfficer=()=>$('#offMode').checked&&!!officerName;
 function clearLog(){clearInterval(poll);poll=null;$('#log').innerHTML='';$('#chips').innerHTML='';$('#ck').innerHTML='';$('#ref').textContent='';$('#prog').hidden=true;shownDocs.clear();staged=[];stageUi()}
@@ -138,10 +140,11 @@ async function deleteChat(c){
   if(j.kept_with_claim)alert(`Removed from this list. The messages stay with claim ${j.kept_with_claim}, because they are part of its record.`);
   if(c.id===(c.kind==='claim'?sid:asid)){if(c.kind==='claim'){sid=null;localStorage.removeItem('starr_sid')}else{asid=null;localStorage.removeItem('starr_asst')}if((c.kind==='claim')!==inOfficer()){clearLog();inOfficer()?add('bot',OFFICER_HELLO):await start()}}
 }
-const OFFICER_HELLO='Officer mode: type a patient name or claim id (for example “Lalitha Bhatt”), then ask for status, prescription, receipts, fraud flags, calculation or audit.';
+const OFFICER_HELLO='Officer mode: type a patient name, policy number or claim id (for example “Lalitha Bhatt” or “CLM031”), then ask for status, prescription, receipts, fraud flags, calculation or audit.';
 const officerName=(localStorage.getItem('officer')||'').trim();
 if(officerName){$('#offBox').hidden=false;$('#offMode').checked=localStorage.getItem('starr_chat_officer')==='1'}
-$('#offMode').onchange=async e=>{const on=e.target.checked;setMode(on);clearLog();if(on){asid?await openChat({kind:'assistant',id:asid}):add('bot',OFFICER_HELLO)}else await hold(start);past.refresh()};
+let choseClaimant=false;
+$('#offMode').onchange=async e=>{const on=e.target.checked;choseClaimant=!on;setMode(on);clearLog();if(on){asid?await openChat({kind:'assistant',id:asid}):add('bot',OFFICER_HELLO)}else await hold(start);past.refresh()};
 if(localStorage.getItem('starr_chat_officer')==='1'&&officerName)$('#modeTxt').textContent='Officer assistant';
 let asid=localStorage.getItem('starr_asst');
 const linkify=t=>esc(t).replace(/(\/api\/claims\/[^\s<)]+)/g,'<a href="$1" target="_blank" rel="noopener">$1</a>');
@@ -157,19 +160,29 @@ async function officerAsk(text){
   }catch(e){ty.remove();add('bot','I could not reach the server.')}
   finally{busy=false;$('#go').disabled=false;$('#t').focus()}
 }
+// An officer who types only a name, a policy number or a claim id wants that claim, not a new one.
+const LOOKUP=/^(?:(?:show|find|open|get|status of|look up)\s+.+|(?:patient(?: name)?|policy(?: number)?|claim(?: id)?)?\s*[:#-]?\s*(?:[A-Za-z]{3}[\s-]?\d{7}|(?:CLM|WEB)[-\s]?\d[\w-]*|[A-Za-z][A-Za-z.'-]+(?:\s+[A-Za-z][A-Za-z.'-]+){1,3}))$/i;
+const begun=()=>!!$('#ck .done')||shownDocs.size>0;
 async function send(text){
   if(busy)return;text=(text??$('#t').value).trim();const files=staged.slice();
   if(!text&&!files.length)return;
   if($('#offMode').checked&&officerName&&!files.length){return officerAsk(text)}
+  if(officerName&&!files.length&&!choseClaimant&&!begun()&&LOOKUP.test(text)&&!/^(what|how|is|can|start|submit)\b/i.test(text)){
+    setMode(true);clearLog();add('bot',`You are signed in as ${officerName}, so I switched to officer mode to look this up. Untick the box above to file a claim instead.`);past.refresh();return officerAsk(text)}
   busy=true;$('#go').disabled=true;add('me',text,files.map(f=>f.name));$('#t').value='';staged=[];stageUi();
   const ty=document.createElement('div');ty.className='typing';ty.textContent=files.length?'Reading your documents…':'…';$('#log').appendChild(ty);
   const fd=new FormData();fd.append('text',text);
   try{
+    if(!sid)await open_();
     try{await attachFiles(fd,files,p=>{ty.textContent=`Uploading… ${p}%`})}catch(e){ty.remove();staged=files;stageUi();add('bot',e.message);return}
     ty.textContent=files.length?'Reading your documents…':'…';
-    const r=await fetch(`/api/intake/${sid}/message`,{method:'POST',body:fd});
+    let r=await fetch(`/api/intake/${sid}/message`,{method:'POST',body:fd});
+    if(r.status===404){                       // the chat was deleted or has expired: carry on in a new one with the same message
+      Chats.drop('claim',sid);await open_();shownDocs.clear();
+      const again=new FormData();again.append('text',text);await attachFiles(again,files,()=>{});
+      r=await fetch(`/api/intake/${sid}/message`,{method:'POST',body:again});
+    }
     ty.remove();
-    if(r.status===404){localStorage.removeItem('starr_sid');sid=null;add('bot','That conversation expired. Starting a new one.');await start();return}
     if(!r.ok){add('bot',r.status===429?'You are sending messages too quickly. Please wait a moment.':'Something went wrong on our side. Please try again.');return}
     const j=await r.json();render(j);
     Chats.touch('claim',sid,j.stage==='submitted'?'Claim '+j.claim_id:Chats.get('claim',sid)?null:(text||files.map(f=>f.name).join(', ')));past.refresh();

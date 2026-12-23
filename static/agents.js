@@ -96,7 +96,9 @@ function agentsCard() {
     const next = JSON.stringify([chosen, recent]);
     if (next === sig && !recent.some(unfinished)) return;      // nothing changed: leave the animation and any open receipt alone
     sig = next;
-    if (document.activeElement !== pickBox) { pickBox.replaceChildren(...recent.map(r => h("option", { value: r.claim_id }, `${r.claim_id} · ${r.patient || r.step || r.status}`))); if (shown) pickBox.value = shown; }
+    const names = recent.map(r => [r.claim_id, `${r.claim_id} · ${r.patient || r.step || r.status}`]), opts = [...pickBox.options];
+    if (names.length === opts.length && names.every(([id], i) => opts[i].value === id)) names.forEach(([, t], i) => { opts[i].textContent = t; });      // same claims: fresh labels, even while the list is open
+    else if (document.activeElement !== pickBox) { pickBox.replaceChildren(...names.map(([id, t]) => h("option", { value: id }, t))); if (shown) pickBox.value = shown; }
     // Follow the claim being processed; once it is finished stay on it instead of jumping away.
     if (!chosen && shown && !recent.some(unfinished) && recent.some(r => r.claim_id === shown)) { const keep = shown; chosen = keep; load(false).finally(() => { chosen = null; }); } else load(false);
   } };

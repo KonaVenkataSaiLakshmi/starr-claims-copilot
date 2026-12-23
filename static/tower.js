@@ -102,6 +102,7 @@ async function towerView(v) {
   const L = await load(v, "/api/live"), A = L.awaiting, S = L.system, n = stationCounts(L);
   if (Object.values(L.inflight || {}).some(x => x > 0)) runWaiting();
   const agreeN = L.agreement.decided ? 1 - L.agreement.overrides / L.agreement.decided : null;
+  const decided24 = Object.values(L.day.decisions).reduce((a, b) => a + b, 0);
   const within = Math.max(0, A.n - A.at_risk - A.breached);
   const slaColor = A.breached ? C.bad : A.at_risk ? C.warn : C.ok;
   const lanes = ["fast_track", "standard", "investigate", "reject_review"].map(k => ({ v: L.lanes[k] || 0, color: PALETTE[k], k }));
@@ -113,7 +114,7 @@ async function towerView(v) {
       kpi("In the machine", L.backlog, L.backlog === 0 ? "idle" : L.eta_s != null ? "clears in ~" + dur(L.eta_s) : "no throughput yet", C.blue),
       kpi("Waiting for an officer", A.n, A.n ? "oldest " + dur(A.oldest_age_s) : "nobody waiting", slaColor),
       kpi("SLA at risk / breached", `${A.at_risk} / ${A.breached}`, `target ${L.sla_h} h from receipt`, A.breached ? C.bad : A.at_risk ? C.warn : C.ok),
-      kpi("Decided (24 h)", Object.values(L.day.decisions).reduce((a, b) => a + b, 0), agreeN == null ? "no decisions yet" : pct(agreeN) + " agreed with the copilot", C.ok),
+      kpi("Decided (24 h)", decided24, decided24 === 0 ? "none yet" : agreeN == null ? "all by the officer agent" : pct(agreeN) + " of people's decisions agreed", C.ok),
       kpi("Throughput", L.rate_per_min + "/min", "last 10 min · retries " + L.retries, C.violet),
       kpi("Chat intake (24 h)", `${L.chat.sessions} → ${L.chat.submitted}`, "conversations → submitted claims", C.grey)));
   v.parts.rest.replaceChildren(

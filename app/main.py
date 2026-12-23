@@ -203,7 +203,7 @@ def create_app(settings: Settings | None = None, ctx: Context | None = None, sta
     @app.get("/health")
     def health():
         c = C()
-        return {"status": "ok", "version": st.app_version, "public_url": st.public_base_url or None, "chat_history_days": st.chat_history_days, "rules_version": c.cfg["version"], "plans": sorted(c.policies), "llm": c.llm.name,
+        return {"status": "ok", "version": st.app_version, "public_url": st.public_base_url or None, "chat_history_days": st.chat_history_days, "data_notice": st.data_notice, "rules_version": c.cfg["version"], "plans": sorted(c.policies), "llm": c.llm.name,
                 "core": "configured" if c.core else "not configured",
                 "secrets_set": {"llm_api_key": bool(st.llm_api_key), "soap_credentials": bool(st.soap_url and st.soap_user and st.soap_password),
                                 "officer_token": bool(st.officer_token), "azure_ocr": st.azure_configured},          # booleans only, never values

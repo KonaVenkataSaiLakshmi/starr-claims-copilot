@@ -1,5 +1,12 @@
 # Changelog
 
+## Chats find claims, and documents cannot give orders (23 Dec)
+- **Officer assistant** finds a claim by any claim id (ids such as `CLM-20261223-2856C3` were not recognised), and a policy number opens its claims at once when they belong to one patient. An unknown id or policy number is said plainly.
+- **Claimant chat** shows the status, stay, bill total and decision of filed claims when given the policy number with the patient's name or the claim id, in any order. `CLM031` was read as a bill line of ₹31. An officer who types a name or id there is switched to officer mode.
+- A chat that was deleted or has expired no longer loses the message: it carries on in a new one.
+- **Prompt injection**: text in a document that instructs the software is found, kept away from the AI model, shown to the officer with its page, and logged. The claim is not decided automatically. No false alarm on the 286 pages of the claims pack.
+- The claimant chat no longer says documents stay in India on the demonstration site, which runs outside India (`DATA_NOTICE`).
+
 ## Limits closed, and the rollout plan (23 Dec)
 - **Rollout tab** and a fuller `docs/ROLLOUT.md`: stages with gates, stop rules, owners, risks and the data boundary; gates are measured live.
 - **A claim starts by itself on Vercel.** Submitting it starts the work; no screen or poll is needed. A daily check catches anything left.

@@ -409,7 +409,7 @@ AUTO_OFFICER = "Officer agent"
 
 
 def why_a_person(decision: str, adj: Adjudication, cfg: dict, *, billed: Decimal, review: dict, assisted: list, member_source: str,
-                 latin: bool, flags: list) -> list[str]:
+                 latin: bool, flags: list, orders: list | None = None) -> list[str]:
     """Reasons a person must decide this claim. Empty = the officer agent may confirm the recommendation itself.
     Two readers must agree: the rules engine and the model's clause review. The model alone can never cause a decision."""
     allowed, cap = cfg["decision"].get("auto_decide") or [], cfg["decision"].get("auto_decide_max_inr")
@@ -418,6 +418,8 @@ def why_a_person(decision: str, adj: Adjudication, cfg: dict, *, billed: Decimal
         why.append({"partial": "a partial payment is confirmed by a person", "query": "something must be checked first"}.get(decision, "automatic decisions are switched off"))
     if flags:
         why.append("a fraud or quality signal is open")
+    if orders:
+        why.append(f"page {orders[0]['page']} has text that {orders[0]['meaning']}: “{orders[0]['quote'][:90]}”")
     if adj.missing_facts:
         why.append("a needed fact is missing")
     if member_source != "soap":

@@ -76,6 +76,9 @@ class Settings:
     ocr_engine: str = field(default_factory=lambda: os.getenv("OCR_ENGINE", "") or ("azure" if os.getenv("AZURE_DI_ENDPOINT") and os.getenv("AZURE_DI_KEY") else "tesseract"))
     # Serverless: how long one request may spend working on queued claims before answering (a claim already started always finishes; the function limit is 300 s)
     drive_budget_s: float = field(default_factory=lambda: float(os.getenv("DRIVE_BUDGET_S", "20")))     # start no new claim after this many seconds
+    data_notice: str = field(default_factory=lambda: os.getenv("DATA_NOTICE") or (                 # what the claimant chat says about data
+        "This is a demonstration site running outside India. Use sample documents only, not real ones." if ON_VERCEL else
+        "Your documents are kept on Starr's own servers and are seen only by Starr claims staff."))
     drive_on_poll: bool = field(default_factory=lambda: _b("DRIVE_ON_POLL", ON_VERCEL))
     # Core (SOAP) system
     soap_url: str = field(default_factory=lambda: os.getenv("SOAP_URL", ""))

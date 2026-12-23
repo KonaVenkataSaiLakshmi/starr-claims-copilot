@@ -20,7 +20,7 @@ from . import skills as sk
 from . import skills_builtin  # noqa: F401  (registers the built-ins)
 
 MAX_FOCUS, MAX_TURNS, MAX_DISCUSSED, MAX_LOG = 5, 8, 12, 100
-CLAIM_ID = re.compile(r"\b(CLM\d{2,6}|WEB-\d{8}-[A-F0-9]{6}|[A-Z]{2,5}\d{1,6})\b")
+CLAIM_ID = re.compile(r"(?<![\w-])(?=[\w-]*\d)[A-Za-z][\w-]{1,39}(?![\w-])")      # any id with a digit: CLM031, CLM-20261223-2856C3, WEB-…, MINE-1
 STOP = set("""a an the and or of for on in at to is are was were be been about show me give get find pull open see tell what whats which who whom how why when
 where does do did has have had his her their him them she he it its this that these those same also again another please can could would should
 report reports audit audits receipt receipts document documents file files claim claims fraud flag flags signal signals confidence policy clause
@@ -208,18 +208,25 @@ class Assistant:
                 if re.search(rf"\b{w}\b", low) and abs(i) < len(m.pending):
                     return [m.pending[i]], None, None
         ids = []
-        for c in CLAIM_ID.findall(text):
-            if repo.get_claim(c.upper()) or repo.get_claim(c):
-                ids.append(c.upper() if repo.get_claim(c.upper()) else c)
+        named = CLAIM_ID.findall(text)[:MAX_FOCUS]
+        for c in named:
+            known = next((x for x in dict.fromkeys((c.upper(), c)) if repo.get_claim(x)), None)
+            if known and known not in ids:
+                ids.append(known)
         if ids:
             return ids[:MAX_FOCUS], None, None
         from .retrieval import fuzzy_names, policies_in
         for pol in policies_in(text):                                     # "claims on policy STH2400074"
             rows = repo.find_by_policy(pol)
             if rows:
-                if len(rows) > 1 and not re.search(r"(?i)\b(all|every|each)\b", text):
+                patients = {(r["patient"] or "").lower() for r in rows}
+                if (len(patients) > 1 or len(rows) > MAX_FOCUS) and not re.search(r"(?i)\b(all|every|each)\b", text):
                     return [], f"{len(rows)} claims are filed under policy {pol}. Which one?", [dict(r) for r in rows[:8]]
                 return [r["claim_id"] for r in rows][:MAX_FOCUS], None, None
+            return [], f"No claim is filed under policy {pol}. Check the number, or give the claim id or the patient's name.", None
+        lost = next((c for c in named if re.match(r"(?i)(clm|web)[-_]?\d", c)), None)
+        if lost:                                                          # say so, rather than answer about the previous claim
+            return [], f"I couldn't find claim {lost.upper()}. Check the id, or give the patient's name or policy number.", None
         cands = _candidates(text)
 
         def fuzzy_pick(cs):

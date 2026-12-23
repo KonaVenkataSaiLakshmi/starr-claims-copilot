@@ -272,7 +272,10 @@ function drawClaim(v, id, c) {
     c.final_decision ? "" : oc.held ? h("div", {}, h("span", { class: "badge b-held" }, "OFFICER MUST CHECK"), h("div", { class: "sub" }, (oc.hold_reasons.length ? oc.hold_reasons : [res.reason]).join(" · "))) : h("div", {}, h("span", { class: "badge b-approve" }, "READY"), h("div", { class: "sub" }, (res.person_needed || []).length ? "a person decides: " + res.person_needed.join("; ") : "no open questions")),
     h("div", { class: "sub" }, res.plan ? "plan " + res.plan : "plan ?"));
   const ask4 = (c.needs || []).length && !c.final_decision ? h("div", { class: "card needs" }, h("h3", {}, "I need your help with this claim"), h("ul", {}, c.needs.map(n => h("li", {}, n)))) : "";
-  v.append(banner, ask4, h("p", {}, h("button", { onclick: () => { openId = null; render(); } }, "← Queue"), "  ", h("b", {}, id), h("span", { class: "muted" }, ` · ${res.fields.patient_name || ""} · ${res.plan || "plan ?"} · ${res.claim_type} · member data from ${res.member_source}`)),
+  const orders = res.document_instructions || [];
+  const warn = orders.length ? h("div", { class: "card needs", id: "doc-orders" }, h("h3", {}, "A document tries to instruct the software"), h("ul", {}, orders.map(o => h("li", {}, `Page ${o.page} ${o.meaning}: “${o.quote}” `, h("a", { class: "lnk", onclick: () => show(o.page - 1) }, "Open page")))),
+    h("p", { class: "hint" }, "It had no effect: these lines were not sent to the AI model, and the claim is not decided automatically. Check whether the document is genuine.")) : "";
+  v.append(banner, warn, ask4, h("p", {}, h("button", { onclick: () => { openId = null; render(); } }, "← Queue"), "  ", h("b", {}, id), h("span", { class: "muted" }, ` · ${res.fields.patient_name || ""} · ${res.plan || "plan ?"} · ${res.claim_type} · member data from ${res.member_source}`)),
     h("div", { class: "grid" }, h("div", {}, h("div", { class: "card" }, h("h3", {}, "Source documents"), thumbs, wrap, h("p", { class: "hint" }, "Click any ↗ to jump to where a value was read.")), ), h("div", {}, tabs, body)), bar);
   show(0);
 }

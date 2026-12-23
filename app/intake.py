@@ -26,6 +26,7 @@ from pydantic import ValidationError
 from .ocr import ocr_image, render_pages
 from .schemas import (POLICY_RE, Checklist, Chip, Declared, DeclaredItem, IntakeReply, IntakeState, Message, Stage,
                       Status, StoredDoc)
+from .injection import clean, scan
 from .rules import AUTO_OFFICER
 from .storage import ingest_original
 
@@ -81,6 +82,7 @@ def _money(s: str) -> Decimal | None:
 class Parsed:
     def __init__(self) -> None:
         self.policy: str | None = None
+        self.claim: str | None = None
         self.name: str | None = None
         self.admission: date | None = None
         self.discharge: date | None = None
@@ -109,6 +111,9 @@ _INTENTS = [
 ]
 
 
+CLAIM_REF = re.compile(r"\b(?:CLM|WEB)(?:[-\s]?\d[\w-]*)", re.I)         # CLM031, CLM-20261223-2856C3, WEB-20261223-D5C068
+
+
 def parse_message(text: str) -> Parsed:
     p = Parsed()
     t = text or ""
@@ -121,6 +126,12 @@ def parse_message(text: str) -> Parsed:
     m = re.search(r"\b([A-Za-z]{3})[\s-]?(\d{7})\b", t)                    # STH2400074, "sth 2400074", "STH-2400074"
     if m and POLICY_RE.match((m[1] + m[2]).upper()):
         p.policy = (m[1] + m[2]).upper()
+
+    m = CLAIM_REF.search(t)
+    if m:
+        p.claim = re.sub(r"\s", "", m[0]).upper()
+        t = CLAIM_REF.sub(" ", t)                                          # "CLM031" is a claim, not a line item of ₹31
+        low = t.lower()
 
     for rx in (r"(?:patient(?:'s)?\s+name|patient|name)\s*(?:is|:|=|-)\s*([A-Za-z][A-Za-z .'-]{1,60}?)" + _STOP,
                r"patient(?:'s)?\s+name\s+([A-Za-z][A-Za-z .'-]{1,60}?)" + _STOP,
@@ -347,7 +358,10 @@ class IntakeEngine:
             p = parse_message(text) if text else None
             if p and p.intent == "reset":
                 return self.start()
-            if files or (p and (p.policy or p.items or p.claimed or p.admission or p.discharge)):
+            found = self._lookup(st, p.name, p.policy, p.claim) if p and not files else []
+            if found:
+                out += found
+            elif files or (p and (p.policy or p.items or p.claimed or p.admission or p.discharge)):
                 out.append("This claim is already submitted. To add documents, start a new message with 'start over', or ask your "
                            "claims officer; I won't change a claim that is under review.")
             else:
@@ -356,6 +370,11 @@ class IntakeEngine:
             self._save(st)
             return self._reply(st, out)
 
+        if text and (orders := scan(text)):                                 # typed orders to the software: recorded, never acted on
+            if not any(n.startswith("[instructions]") for n in st.declared.notes):
+                st.declared.notes.append(f"[instructions] {orders[0]['quote'][:180]}")
+            out.append("I only take claim details and documents. Nothing written here can change how a claim is checked or decided.")
+            text = clean(text)
         p = parse_message(text) if text else Parsed()
         if p.intent == "reset":
             return self.start()
@@ -370,10 +389,10 @@ class IntakeEngine:
             out.append("Once you submit, the documents are read automatically and a claims officer reviews the claim. I can't promise "
                        "a decision time; ask me for 'status' any time and I'll tell you exactly where it is.")
         elif p.intent == "privacy":
-            out.append("Your documents are processed and stored inside India, are only seen by Starr claims staff, and every access "
-                       "and decision is logged. Originals are kept for the period the regulator requires.")
-        elif p.intent == "status":
-            out.append("You haven't submitted a claim in this chat yet. Add your documents and say 'submit' when you're ready.")
+            out.append(self.s.data_notice + " Every access and decision is logged. Originals are kept for the period the regulator requires.")
+        elif p.intent == "status" and not (p.claim or p.policy or p.name):
+            out.append("You haven't submitted a claim in this chat yet. To check on one you filed earlier, send its policy number with the "
+                       "patient's name or the claim id. To file a new one, add your documents and say 'submit'.")
         elif p.intent == "help":
             out.append(GREETING)
 
@@ -387,7 +406,8 @@ class IntakeEngine:
                 return self._submit(st, out)
         informational = p.intent in ("docs", "how_long", "privacy", "status", "help")
         d = st.declared
-        out += self._existing_claim_lines(st, p)
+        looked_up = self._existing_claim_lines(st, p)
+        out += looked_up
         if p.asks_name and not out:
             out.append("Who is the patient? Please type the full name as it appears on the hospital bill.")
         known_again = [f"{w} ({cur})" for w, v, cur in (("the patient's name", p.name, d.patient_name), ("the policy number", p.policy, d.policy_number)) if v and v == cur]
@@ -400,7 +420,9 @@ class IntakeEngine:
             if p.leftover:
                 st.declared.notes.append(f"[note] {p.leftover[:200]}")
         # one coherent next step, never two competing questions
-        if not informational:
+        if looked_up and not st.docs:                                      # asking about a filed claim: do not push a new one
+            pass
+        elif not informational:
             if ready:
                 missing = [c.item for c in self._checklist(st) if c.state == "needed"]
                 out.append(("Still useful before you submit: " + ", ".join(missing) + ". You can submit anyway if you don't have them.") if missing
@@ -413,7 +435,7 @@ class IntakeEngine:
                 if not st.docs:
                     need.append("your documents (hospital bill first)")
                 if need:
-                    hint = " To check on a claim you already filed, send the patient's name and the policy number together." if not d.policy_number and not any("[hint]" in n for n in d.notes) else ""
+                    hint = " To check on a claim you already filed, send its policy number with the patient's name or the claim id." if not any("[hint]" in n for n in d.notes) else ""
                     if hint:
                         d.notes.append("[hint]")
                     out.append("Next I need " + " and ".join(need) + "." + hint)
@@ -422,32 +444,57 @@ class IntakeEngine:
         return self._reply(st, out)
 
     def _existing_claim_lines(self, st: IntakeState, p: Parsed) -> list[str]:
-        """Claim status for the claimant, but only when the patient name AND the policy number both match a filed claim.
-        A name alone never reveals whether a claim exists."""
+        """Status of claims already filed, once per name and policy unless asked again."""
         d = st.declared
-        if not (d.patient_name and d.policy_number) or not (p.name or p.policy or p.intent == "status"):
+        if not (p.name or p.policy or p.claim or p.intent == "status"):
             return []
-        key = f"[lookup] {d.patient_name.lower()}|{d.policy_number}"
-        if key in d.notes and p.intent != "status":
+        asked = next((n[8:] for n in d.notes if n.startswith("[claim] ")), None)      # the claim id came first, the policy number follows
+        if p.claim and not d.policy_number:
+            d.notes = [n for n in d.notes if not n.startswith("[claim] ")] + [f"[claim] {p.claim}"]
+        elif asked and p.policy and not p.claim:
+            p.claim = asked
+        key = f"[lookup] {(d.patient_name or '').lower()}|{d.policy_number}"
+        if key in d.notes and not p.claim and p.intent != "status":
             return []
-        rows = [r for r in self.repo.find_by_patient_policy(d.patient_name, d.policy_number) if r["claim_id"] != st.claim_id]
-        if not rows:
-            return []
-        if key not in d.notes:
+        out = self._lookup(st, d.patient_name, d.policy_number, p.claim)
+        if out and key not in d.notes and not p.claim:
             d.notes.append(key)
-        r = rows[0]
+        return out
+
+    def _lookup(self, st: IntakeState, name: str | None, policy: str | None, claim: str | None) -> list[str]:
+        """What a claimant may see of a filed claim. The policy number must match, together with the patient's name or the claim id.
+        One of these alone gets the same reply whether or not such a claim exists."""
+        if claim and not policy:
+            return [f"To show claim {claim} I also need the policy number it was filed under (3 letters + 7 digits, e.g. STH2400074)."]
+        if not policy or not (name or claim):
+            return []
+        if claim:
+            row = self.repo.get_claim(claim)
+            rows = [row] if row and (row["policy_number"] or "").upper() == policy else []
+            if not rows:
+                return [f"I can't find claim {claim} under policy {policy}. Please check both."]
+        else:
+            rows = [r for r in self.repo.find_by_patient_policy(name, policy) if r["claim_id"] != st.claim_id]
+        return ["Here is what I found:\n" + "\n".join(self._filed(r) for r in rows)
+                + "\nTo file another claim, attach its documents here."] if rows else []
+
+    def _filed(self, r: dict) -> str:
+        """One filed claim, in the words a claimant may see: no signals, no recommendation."""
         import json
         if r["status"] in ("queued", "processing"):
             pr = json.loads(r["progress"]) if r["progress"] else {}
-            line = f"being read now ({pr.get('step') or 'queued'})"
+            state = f"being read now ({pr.get('step') or 'queued'})"
         elif r["final_decision"]:
-            line = self._decided(r)[0]
+            word = {"approve": "approved", "partial": "approved in part", "reject": "not payable", "query": "returned with questions"}[r["final_decision"]]
+            state = f"decided: {word}" + (f", ₹{int(r['final_payable']):,}" if r["final_decision"] in ("approve", "partial") and r["final_payable"] is not None else "")
         elif r["status"] == "ready":
-            line = "read and waiting for a claims officer to review it"
+            state = "read and waiting for a claims officer to review it"
         else:
-            line = "being looked at by a claims officer"
-        more = f" ({len(rows)} claims found; showing the latest)" if len(rows) > 1 else ""
-        return [f"I found claim {r['claim_id']} for {d.patient_name} on policy {d.policy_number}{more}: {line}. You can keep adding details here to file another claim."]
+            state = "being looked at by a claims officer"
+        f = (json.loads(r["result"]) if r["result"] else {}).get("fields") or {}
+        seen = [f"{label} {v}" for label, v in (("admitted", f.get("admission_date")), ("discharged", f.get("discharge_date")),
+                                               ("total billed", f"₹{float(f['total_billed']):,.0f}" if f.get("total_billed") else None)) if v]
+        return f"• Claim {r['claim_id']}: {state}." + (" " + ", ".join(seen).capitalize() + "." if seen else "")
 
     # ----------------------------------------------------------------- applying typed details
     def _apply_text(self, st: IntakeState, p: Parsed) -> list[str]:
@@ -593,6 +640,8 @@ class IntakeEngine:
     def _submit(self, st: IntakeState, out: list[str]) -> IntakeReply:
         d = st.declared
         self.repo.enqueue(st.claim_id, d.policy_number, [x.ref for x in st.docs], "chat")
+        if any(n.startswith("[instructions]") for n in d.notes):
+            self.repo.audit(st.claim_id, "claimant", "security.instructions_in_chat", {"found": [n[15:] for n in d.notes if n.startswith("[instructions]")]})
         self.repo.audit(st.claim_id, "claimant", "intake.submitted",
                         {"docs": len(st.docs), "declared": sorted(k for k, v in d.model_dump(exclude={"notes", "items"}).items() if v),
                          "declared_items": len(d.items)})
