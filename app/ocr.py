@@ -10,6 +10,7 @@ import csv
 import hashlib
 import io
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -46,6 +47,7 @@ class OcrPage:
         return "\n".join(line.text for line in self.lines)
 
 
+os.environ.setdefault("OMP_THREAD_LIMIT", "1")      # one thread per page: several pages are read at once, and Tesseract's own threads then slow each other down
 ENGINE = {"name": "tesseract", "endpoint": "", "key": "", "api": "2024-11-30"}
 
 

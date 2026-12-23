@@ -394,7 +394,7 @@ These pictures predate the decision labels: the screens now show Approve, Partia
 | Intake chatbot | state machine with templates | generative chat | rigid wording; unusual messages get a list of what is still needed |
 | Assistant memory | scoped to named entities, bounded turns | summarise the whole history | follow-ups about an unnamed claim need a prior focus |
 | Serverless work | status polls run the queue | background threads | nothing runs if nobody polls; add a cron for unattended processing |
-| Files on Vercel | database blobs | S3 bucket | database grows with scans; 4.5 MB request cap on the workbench upload |
+| Files on Vercel | database blobs | S3 bucket | database grows with scans; large files are sent in pieces because of the 4.5 MB request cap |
 
 <details><summary><b>Why each choice, and what it costs</b></summary>
 
@@ -449,13 +449,12 @@ Both chats list earlier conversations by date, with search, reopen and delete. A
 
 ## Known limits
 
-- **SOAP core.** The adapter matches the contract the sandbox documents (operations, namespace, `/core` endpoint, fault codes, `RequestId` idempotency, 5-minute and 25-call sessions). Member lookups work against the sandbox core for all 58 policies in the pack. Pushing a decision to it has not been tried.
-- **Waiting periods** need `first_policy_start` from the core (`FirstPolicyStartDate`). Without it the claim is queried, never approved; `/health` and the workbench banner say so.
-- **Azure OCR accuracy is not measured on the gold set.** All gold numbers are with Tesseract; three sample claims were checked on the live site.
-- **Hindi.** Printed Devanagari is handled (checked on synthetic pages). Handwritten Hindi is not supported: those pages get low confidence and always go to an officer. The extra Hindi pass runs with Tesseract only.
-- **Not run:** Docker Compose, a real Kafka broker or MinIO, and load through HTTP at 40,000 claims a month.
-- **Vercel:** 4.5 MB request cap on workbench uploads, no Word or Excel conversion (no LibreOffice), nothing runs unless something polls.
-- The 95% auto-approve threshold is inferred from the gold data.
+- **SOAP core.** Lookups and decisions both work against the sandbox core: decisions are sent, confirmed with a reference and read back on the live site. The sandbox reports status, reference and amount but not the decision word, so that word cannot be checked there. The insurer's real core is still to be tried (rollout, week 0).
+- **Waiting periods** need the policy start date from the core. The sandbox core supplies it. If a core does not, the claim is queried, never approved, and `/health` and the workbench say so. The practice core in Docker Compose has no start dates, so its claims are queried.
+- **Azure OCR accuracy on the full gold set is not measured.** Gold numbers are with Tesseract. The two labelled claims that may be public (CLM004, CLM008) are exactly right on the live site with Azure. To measure all 20, see [docs/TESTING.md](docs/TESTING.md#azure-on-the-gold-set).
+- **Handwritten Hindi** is not supported, and Azure's reader does not offer it either (its handwriting list has no Hindi). Such pages always go to an officer. Printed Hindi works with both readers: Tesseract makes a second pass, Azure reads it in the first.
+- **Vercel:** large files go up in pieces (25 MB each at most). Word, Excel and text files are converted without LibreOffice, as plain text, tables and pictures; `.doc`, `.xls`, `.odt`, `.rtf` and files in Hindi need the Docker install, or a PDF. A new claim starts by itself; if a run is cut off, the next visit or the daily check picks it up.
+- **The 95% approval limit** is our reading of the labelled claims, not a written rule: the lowest approved claim pays 98.5% of the bill, the highest partial 90.9%. Starr should confirm it; it is one line in the rules file.
 
 ## Documentation
 

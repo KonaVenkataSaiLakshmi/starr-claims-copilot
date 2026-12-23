@@ -302,7 +302,7 @@ Matches the contract the sandbox documents (operations `Login`, `GetPolicy`, `Su
 
 - **Officer workbench** (`static/`): control tower, queue by lane, claim view with source highlighting, policy calculation (deductions grouped by clause), fields, signals, audit, metadata as a collapsible JSON tree, confidence, receipts, printable report, analytics, evaluation, turnaround.
 - **Officer assistant** (`/api/assistant`): resolves a claim id, policy number or patient name, then answers from that claim's evidence pack. Lookups need no officer name (recorded as `guest`); decisions and overrides always do.
-- **Claimant chat** (`/chat`): text, photos, PDFs, and Word or Excel files where LibreOffice exists.
+- **Claimant chat** (`/chat`): text, photos, PDFs, and Word or Excel files (LibreOffice, or `app/office.py` where it cannot be installed).
 - **Evidence pack** (`app/report.py`): one function builds fields, pages, calculation with clause text, signals, audit and declared values. The UI tabs, the printable report and every assistant skill read it, so they cannot disagree.
 
 ## 13. Latency and scalability

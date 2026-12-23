@@ -35,4 +35,4 @@ Private subnet for Postgres and the store; encryption at rest (`S3_SSE`, disk en
 - **Relay lag**: Control tower > System health > Event relay. `lag` is audit rows not yet published; it grows during a Kafka outage and drains on recovery (cursor only advances on acknowledged batches). Several processes may run the relay; a database lease keeps one active.
 - **Assistant audit**: every claim the assistant opens writes `assistant.view` with the officer's name; document downloads write `officer.document_downloaded`.
 - **Chat limits**: 40 files / 25 MB each / 60 pages per file, 20 new conversations and 60 messages per minute per client address (in-memory; put a gateway limiter in front for multiple API replicas).
-- **Word/Excel uploads** need LibreOffice in the image (`--build-arg WITH_OFFICE=0` removes it; those uploads are then refused politely).
+- **Word/Excel uploads** need LibreOffice in the image (`--build-arg WITH_OFFICE=0` removes it; `.docx`, `.xlsx` and `.txt` are then converted by `app/office.py`, other formats refused politely).

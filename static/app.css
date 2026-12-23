@@ -88,3 +88,4 @@ line.flow{stroke-width:3;stroke-dasharray:4 8;opacity:.35}line.flow.live{opacity
 @keyframes bob{50%{transform:translateY(-4px)}}@keyframes blink{50%{opacity:.25}}@keyframes arrive{from{opacity:0;transform:translateX(-14px)}}@keyframes pop{from{transform:scale(.3)}}
 @media(max-width:900px){.agrid{grid-template-columns:1fr}.verdict{border-left:0;padding-left:0}}
 @media(prefers-reduced-motion:reduce){.agents *,.mark{animation:none!important;transition:none!important}}
+.stages{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px;margin-bottom:12px}.stages .card{margin:0;border-top:3px solid var(--brand)}.stages p{margin:6px 0;font-size:13px}.stages .gatetext{color:var(--ok)}.plan{margin:0;padding-left:18px;font-size:13px}.plan li{margin:5px 0}

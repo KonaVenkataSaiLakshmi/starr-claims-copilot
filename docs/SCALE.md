@@ -56,3 +56,6 @@ What the benchmark changed (each was a real finding at 1M rows):
 - The benchmark is one machine with local Postgres; it does not include network latency, replication or failover. Production needs a managed or replicated Postgres with PITR backups (docs/OPERATIONS.md).
 - Throughput of real OCR on your real scans is an estimate from sample pages.
 - `stats_daily` refreshes the last 7 days every 10 minutes; a decision recorded more than 7 days after receipt is not reflected in the override-rate rollup.
+
+## Would a Redis cache help?
+No, not at this size. On the live site a page that asks the database nothing takes as long as one that does (about 0.3 s from India, nearly all of it the network), and the database answers the screens in milliseconds. Redis would be asked over the same kind of network, would show officers slightly old data, and would be one more place holding claim data. The queue and locks already live in PostgreSQL. Look at it again if many app servers show the same busy dashboard and PostgreSQL's CPU is the limit; a read replica would come first.

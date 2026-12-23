@@ -72,10 +72,34 @@ The variants were written alongside the code, so they probe known failure modes 
 
 Two copies of the same bill submitted a second apart, processed in parallel, were not flagged: the original was indexed under the time it finished, not the time it arrived, so the copy could not see it. Fixed in two ways, with tests: the registry now stores arrival time, and a claim waits while an earlier claim on the same policy is still in flight. Verified live: the planted duplicate is flagged when both are uploaded together.
 
+## Load through HTTP (Docker Compose, PostgreSQL, MinIO, a real Kafka broker)
+
+`python scripts/load_http.py --url http://localhost:8000 --pack <claims pack> --claims 60`, with one worker container (2 threads) on a 6-core laptop that was also running another copy of the app. Nothing was cached, and five simulated officers kept refreshing three screens.
+
+| | Result |
+|---|---|
+| Claims finished an hour, one worker | 395 (needed: about 230 an hour for 40,000 a month over 22 days of 8 hours) |
+| Upload | p50 0.13 s, p95 0.31 s |
+| Queue / control tower / turnaround screens | p50 0.04 / 0.05 / 0.02 s, p95 0.66 / 0.46 / 0.16 s |
+| Errors in 1,365 screen requests | 0 |
+| Events in Kafka against the audit log | 201 of 201, chain intact |
+
+The run lasted 5 minutes and finished 33 of 60 claims; the rate is worked out from that. The language model was off, and the practice core answered at once.
+
+It found two problems, both fixed: Tesseract's own threads slowed parallel reading (215 claims an hour before), and two people opening the statistics at the same moment could get an error.
+
+## Azure on the gold set
+
+Put `AZURE_DI_ENDPOINT` and `AZURE_DI_KEY` in `.env`, then:
+
+```bash
+docker compose run --rm --no-deps -e OCR_ENGINE=azure -e DATABASE_URL= -e BLOB_BACKEND=local -e SOAP_URL= -e LLM_PROVIDER=none -v <claims pack>:/pack:ro -v "$PWD/evals:/out" api \
+  python evals/run_evals.py --pack /pack --fresh --out /out/azure
+```
+
 ## What is not measured
 
-- **Azure OCR accuracy.** The gold result is with Tesseract. A simulated Vercel run (pages rendered by `pypdfium2`, OCR through the Azure code path with Tesseract standing in for Azure) scored 19/20 decisions; real Azure output must be measured with `OCR_ENGINE=azure python evals/run_evals.py ...`.
-- **The real SOAP core.** Only the documented contract is matched; first-policy-start handling is untested against live responses.
-- **The language model.** No live model has been called; the rules decide every amount and decision without it.
-- **Load on the real stack.** No Docker Compose, Kafka broker or MinIO run, and no throughput test through HTTP at 40,000 claims a month.
+- **Azure OCR on the full gold set** (above). A run with Tesseract standing in for Azure scored 19/20 decisions.
+- **The insurer's real core.** The sandbox core is used for lookups, decisions and read-back.
+- **Load with the language model on**, and load on Vercel. The free Groq limit is lower than this rate; a claim whose review is skipped goes to a person.
 - **Handwritten Hindi** is not supported; printed Hindi was checked on synthetic pages only.

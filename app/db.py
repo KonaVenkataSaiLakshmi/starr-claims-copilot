@@ -501,6 +501,10 @@ class Repo:
         r = self._q("SELECT COUNT(*) AS n FROM claims" + (" WHERE status=?" if status else ""), (status,) if status else ())
         return int(r[0]["n"])
 
+    def running(self) -> bool:
+        """Is some claim being processed right now (under a lease that has not run out)?"""
+        return bool(self._q("SELECT 1 AS x FROM claims WHERE status='processing' AND lease_until>=? LIMIT 1", (time.time(),)))
+
     def queue_depth(self) -> int:
         return int(self._q("SELECT COUNT(*) AS n FROM claims WHERE status IN ('queued','processing')")[0]["n"])
 
@@ -824,6 +828,8 @@ class Repo:
         rows = self._q(self._stats_select().replace("{DAYCOND}", "=?"), (day,))
         now = time.time()
         with self._tx() as t:
+            if self.pg:                                            # two people opening the screen at once must not both insert the day
+                t.q("SELECT pg_advisory_xact_lock(hashtext(?))", ("stats:" + day,))
             t.x("DELETE FROM stats_daily WHERE day=?", (day,))
             if not rows:                                           # remember "this day is empty" so it is not rebuilt on every view
                 rows = [{"day": day, "decision": "", "lane": "", **{c: 0 for c in self._STAT_COLS}}]

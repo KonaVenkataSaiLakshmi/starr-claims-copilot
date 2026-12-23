@@ -1,5 +1,14 @@
 # Changelog
 
+## Limits closed, and the rollout plan (23 Dec)
+- **Rollout tab** and a fuller `docs/ROLLOUT.md`: stages with gates, stop rules, owners, risks and the data boundary; gates are measured live.
+- **A claim starts by itself on Vercel.** Submitting it starts the work; no screen or poll is needed. A daily check catches anything left.
+- **Large files** (up to 25 MB) are sent in pieces, past Vercel's 4.5 MB limit; large downloads are streamed.
+- **Word, Excel and text files** are converted on Vercel without LibreOffice.
+- **Faster reading on your own servers**: one Tesseract thread per page. One worker went from 215 to 395 claims an hour in the new HTTP load test (`scripts/load_http.py`).
+- Fixed: two people opening the statistics at the same moment could get an error. Found by the load test.
+- The Docker image now includes the Kafka client; before, `EVENT_SINK=kafka` could not work in it.
+
 ## Faster screens, and a query can be confirmed (23 Dec)
 - The app now runs in Singapore (`sin1`), next to its database. It ran in Mumbai, so every query crossed the sea and back.
 - A single query is one round trip instead of three; the queue screen makes one call instead of two; searching no longer runs one query per claim found.

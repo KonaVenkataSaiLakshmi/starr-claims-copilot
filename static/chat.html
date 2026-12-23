@@ -80,6 +80,7 @@ aside h3{margin:0 0 10px;font-size:14px;text-transform:uppercase;letter-spacing:
   </aside>
 </main>
 <div id="lightbox" onclick="this.classList.remove('on');this.innerHTML=''"></div>
+<script src="/static/upload.js"></script>
 <script src="/static/chats.js"></script>
 <script>
 const $=s=>document.querySelector(s);
@@ -162,8 +163,10 @@ async function send(text){
   if($('#offMode').checked&&officerName&&!files.length){return officerAsk(text)}
   busy=true;$('#go').disabled=true;add('me',text,files.map(f=>f.name));$('#t').value='';staged=[];stageUi();
   const ty=document.createElement('div');ty.className='typing';ty.textContent=files.length?'Reading your documents…':'…';$('#log').appendChild(ty);
-  const fd=new FormData();fd.append('text',text);files.forEach(f=>fd.append('files',f));
+  const fd=new FormData();fd.append('text',text);
   try{
+    try{await attachFiles(fd,files,p=>{ty.textContent=`Uploading… ${p}%`})}catch(e){ty.remove();staged=files;stageUi();add('bot',e.message);return}
+    ty.textContent=files.length?'Reading your documents…':'…';
     const r=await fetch(`/api/intake/${sid}/message`,{method:'POST',body:fd});
     ty.remove();
     if(r.status===404){localStorage.removeItem('starr_sid');sid=null;add('bot','That conversation expired. Starting a new one.');await start();return}

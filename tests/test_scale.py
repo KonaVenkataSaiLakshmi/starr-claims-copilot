@@ -194,3 +194,13 @@ def test_registry_orders_by_arrival_not_by_indexing_time(repo):
     orig_arrival = repo.get_claim("ORIG")["received_at"]
     repo.register_bill("COPY", sig, ["h1"])
     assert repo.other_bills("ORIG", before=orig_arrival, sig=sig, page_hashes=["h1"]) == []     # the original is never flagged by its copy
+
+
+def test_two_people_can_open_the_statistics_at_once(db_target):
+    """Found by the HTTP load test: rebuilding the same closed day twice at the same time failed with a duplicate key."""
+    from concurrent.futures import ThreadPoolExecutor
+    repo = Repo(db_target)
+    with ThreadPoolExecutor(8) as pool:
+        for f in [pool.submit(repo.rebuild_stats_day, "2026-12-01") for _ in range(40)]:
+            f.result()
+    repo.close()

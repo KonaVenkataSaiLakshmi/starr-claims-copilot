@@ -194,7 +194,8 @@ def parse_message(text: str) -> Parsed:
 def _soffice_to_pdf(src: Path, outdir: Path) -> Path:
     """Convert a Word/ODT/RTF/TXT/sheet to PDF with a throw-away LibreOffice profile (no macros run in headless convert)."""
     if not shutil.which("soffice"):
-        raise RuntimeError("Word and spreadsheet files can't be converted on this server; please send a PDF or a photo")
+        from .office import to_pdf
+        return to_pdf(src, outdir / (src.stem + ".pdf"))
     prof = Path(tempfile.mkdtemp(prefix="lo-", dir=outdir))
     try:
         subprocess.run(["soffice", f"-env:UserInstallation=file://{prof}", "--headless", "--norestore", "--convert-to", "pdf",

@@ -84,6 +84,8 @@ class Settings:
     soap_timeout: float = field(default_factory=lambda: float(os.getenv("SOAP_TIMEOUT", "20")))
     # The address people and other systems use, e.g. https://claims.example.in. On Vercel it defaults to the project's production domain.
     public_base_url: str = field(default_factory=_public_url)
+    # Vercel: a new claim calls this address so that work starts even if nobody is watching (only the production site calls itself).
+    kick_url: str = field(default_factory=lambda: _public_url() if os.getenv("VERCEL_ENV") == "production" else "")
     soap_push_decisions: bool = field(default_factory=lambda: _b("SOAP_PUSH_DECISIONS"))
     app_version: str = field(default_factory=lambda: os.getenv("APP_VERSION", "dev"))          # set by the pipeline, e.g. v1.0.1
     # LLM (provider-agnostic; must be an India-region endpoint in production)

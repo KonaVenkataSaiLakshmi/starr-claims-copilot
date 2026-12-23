@@ -73,8 +73,9 @@ If nobody polls, nothing runs. For unattended processing add a Vercel Cron job (
 
 ## Limits to know
 
-- **Request size**: Vercel caps a request body at 4.5 MB. The hook is unaffected (it passes URLs). In the workbench upload, send large scans one file at a time.
-- **Word / Excel files** in the claimant chat need LibreOffice, which Vercel does not have: the chat asks for a PDF or photo instead.
+- **Request size**: Vercel caps a request at 4.5 MB. The pages send larger files in pieces (`PUT /api/uploads/{id}/{n}`, then the ids in the `big` form field); large downloads are streamed. The hook is unaffected (it passes URLs).
+- **Starting work**: a new claim calls `/api/work` on the production address, so it runs even if nobody is watching; that request takes the next claims and hands over to a new one after about 20 s. A daily cron is the safety net (the free plan allows one run a day).
+- **Word / Excel files**: `.docx`, `.xlsx` and `.txt` are converted by `app/office.py` (text, tables, pasted pictures; the layout is not kept). Older formats and files in Hindi are politely refused: send a PDF or a photo.
 - **Re-reads**: when a bill's lines disagree with its printed total, the same independent re-read runs with Azure on a cropped line (two extra calls) instead of the local OpenCV path.
 - **Accuracy**: the 20/20 gold result was measured with local Tesseract. With Azure it must be re-measured: set the three Azure/OCR variables and run `python evals/run_evals.py --pack <claims pack>`.
 - **Data residency**: the live demo reads documents in Azure Central India but runs and stores claims in **Singapore** (Vercel `sin1`, Neon `ap-southeast-1`). To keep claim data in India, use a Postgres in Mumbai and set `regions` to `bom1`. The LLM is separate: Groq processes text in the US, so use it for sample claims only and point `LLM_BASE_URL` at an in-region endpoint before real ones.

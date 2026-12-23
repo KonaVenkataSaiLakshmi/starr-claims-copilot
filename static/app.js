@@ -67,6 +67,7 @@ async function render() {
     if (tab === "tower") return await show(v, towerView, 3000);
     if (tab === "metrics") return await show(v, metricsView);
     if (tab === "analytics") return await show(v, analyticsView, 5000);
+    if (tab === "rollout") return await show(v, rolloutView);
     if (tab === "evals") return await show(v, evalsView);
     await show(v, queueView, 3000);
   } catch (e) { v.replaceChildren(h("p", { class: "flag" }, e.message)); }
@@ -279,8 +280,9 @@ const dlg = $("#dlg");
 $("#newclaim").onclick = () => dlg.showModal();
 $("#uploadform").addEventListener("submit", async e => {
   if (e.submitter && e.submitter.value !== "go") return;
-  e.preventDefault(); const fd = new FormData($("#uploadform")); $("#uploadmsg").textContent = "Uploading…";
-  try { await api("/api/claims", { method: "POST", body: fd }); dlg.close(); tab = "queue"; render(); } catch (err) { $("#uploadmsg").textContent = err.message; }
+  e.preventDefault(); const form = new FormData($("#uploadform")), fd = new FormData(); $("#uploadmsg").textContent = "Uploading…";
+  for (const k of ["policy_number", "claim_id"]) fd.append(k, form.get(k));
+  try { await attachFiles(fd, form.getAll("files"), p => { $("#uploadmsg").textContent = `Uploading… ${p}%`; }); await api("/api/claims", { method: "POST", body: fd }); dlg.close(); tab = "queue"; render(); } catch (err) { $("#uploadmsg").textContent = err.message; }
 });
 render();
 

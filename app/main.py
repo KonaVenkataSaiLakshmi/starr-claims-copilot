@@ -21,7 +21,8 @@ from urllib.parse import urlparse
 import httpx
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi import Response
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -42,6 +43,7 @@ from .soap import CoreError, core_differences, push_decision, reconcile_pending
 
 MAX_FILE_BYTES = 25 * 1024 * 1024
 MAX_FILES = 60
+MAX_PIECES, MAX_PIECE_BYTES = 8, 4 * 1024 * 1024      # a large upload arrives in pieces
 DECISIONS = ("approve", "partial", "reject", "query")
 
 
@@ -161,14 +163,25 @@ def create_app(settings: Settings | None = None, ctx: Context | None = None, sta
                     holder["ctx"] = ctx or build_context(st)
         return holder["ctx"]
 
-    def nudge(claim_id: str | None = None) -> None:
+    def kick(wait_turn: bool = True) -> None:
+        """Serverless: start /api/work in a request of its own and do not wait for it, so a claim runs even if nobody polls.
+        If a claim is already running, its request goes on to the next one by itself (one at a time keeps within the model's limits)."""
+        if not (st.drive_on_poll and st.kick_url) or (wait_turn and C().repo.running()):
+            return
+        try:
+            httpx.post(st.kick_url + "/api/work", timeout=httpx.Timeout(3, read=0.5))
+        except httpx.HTTPError:
+            pass                                                        # the expected read timeout; otherwise the next poll runs it
+
+    def nudge(claim_id: str | None = None) -> int:
         """No background worker on serverless hosts: a poll for status (or the queue) is what runs the queued claims."""
         if st.drive_on_poll:
             from .pipeline import drive
             try:
-                drive(C(), st.drive_budget_s, claim_id)
+                return drive(C(), st.drive_budget_s, claim_id)
             except Exception:
                 pass
+        return 0
 
     def officer(x_officer: str | None = Header(default=None), authorization: str | None = Header(default=None)) -> str:
         if st.officer_token and authorization != f"Bearer {st.officer_token}":
@@ -239,6 +252,7 @@ def create_app(settings: Settings | None = None, ctx: Context | None = None, sta
             refs = _ingest(c, paths, dest)
             c.repo.enqueue(body.claim_id, body.policy_number, refs, "eval")
             c.repo.audit(body.claim_id, "eval-hook", "received", {"files": len(refs)})
+            kick()
             base = st.public_base_url or str(request.base_url).rstrip("/")
             return {"status_url": f"{base}/api/eval/claims/{body.claim_id}/status"}
 
@@ -279,11 +293,55 @@ def create_app(settings: Settings | None = None, ctx: Context | None = None, sta
             if staging.exists() and (st.data_dir / "uploads").resolve() in staging.resolve().parents:
                 shutil.rmtree(staging, ignore_errors=True)
 
+    @app.put("/api/uploads/{uid}/{n}")
+    async def upload_piece(uid: str, n: int, request: Request):
+        """One piece of a large file (Vercel refuses requests over 4.5 MB). The claim or chat message that follows names the pieces in `big`."""
+        _limit(request, 300)
+        if not re.fullmatch(r"[0-9a-f]{32}", uid) or not 0 <= n < MAX_PIECES:
+            raise HTTPException(400, "bad upload id")
+        data = bytearray()
+        async for chunk in request.stream():
+            data += chunk
+            if len(data) > MAX_PIECE_BYTES:
+                raise HTTPException(413, "piece too large")
+        await run_in_threadpool(C().blobs.put_bytes, f"parts/{uid}/{n}", bytes(data))
+        return {"received": len(data)}
+
+    def _join_pieces(big: str, dest: Path) -> list[tuple[str, Path]]:
+        """Put the files that came in pieces back together: [(name, path)]."""
+        try:
+            items = [(str(x["id"]), int(x["parts"]), str(x["name"])[:200]) for x in json.loads(big or "[]")]
+        except (ValueError, TypeError, KeyError):
+            raise HTTPException(400, "bad list of uploaded files")
+        if len(items) > MAX_FILES or any(not re.fullmatch(r"[0-9a-f]{32}", i) or not 1 <= p <= MAX_PIECES for i, p, _ in items):
+            raise HTTPException(400, "bad list of uploaded files")
+        out, blobs = [], C().blobs
+        for uid, parts, name in items:
+            path = dest / f"big-{uid}"
+            try:
+                with open(path, "wb") as fh:
+                    for n in range(parts):
+                        fh.write(blobs.get_bytes(f"parts/{uid}/{n}"))
+            except BlobNotFound:
+                raise HTTPException(400, f"{name} did not arrive completely; please send it again")
+            if path.stat().st_size > MAX_FILE_BYTES:
+                raise HTTPException(413, f"{name} too large")
+            for n in range(parts):
+                blobs.delete(f"parts/{uid}/{n}")
+            out.append((name, path))
+        return out
+
+    def _file_response(data: bytes, ctype: str, headers: dict) -> Response:
+        """Sent in chunks when large: Vercel also limits an unstreamed answer to 4.5 MB."""
+        if len(data) <= MAX_PIECE_BYTES:
+            return Response(data, media_type=ctype, headers=headers)
+        return StreamingResponse((data[i:i + (1 << 20)] for i in range(0, len(data), 1 << 20)), media_type=ctype, headers=headers)
+
     @app.post("/api/claims")
-    def upload_claim(policy_number: str = Form(...), claim_id: str = Form(""), files: list[UploadFile] = File(...)):
+    def upload_claim(policy_number: str = Form(...), claim_id: str = Form(""), files: list[UploadFile] = File(default=[]), big: str = Form("")):
         """Policy number is mandatory; the claim id is optional and generated when left blank."""
         c = C()
-        if not (1 <= len(files) <= MAX_FILES):
+        if len(files) > MAX_FILES or not (files or big):
             raise HTTPException(400, f"1 to {MAX_FILES} files")
         policy_number = re.sub(r"[\s-]+", "", policy_number or "").upper()
         if not policy_number:
@@ -311,9 +369,15 @@ def create_app(settings: Settings | None = None, ctx: Context | None = None, sta
                         raise HTTPException(413, f"{f.filename} too large")
                     out.write(chunk)
             paths.append(str(p))
+        for name, p in _join_pieces(big, dest):
+            with open(p, "rb") as fh:
+                q = p.with_name(f"{len(paths):03d}{_ext_for(fh.read(8), '', name)}")
+            p.rename(q)
+            paths.append(str(q))
         refs = _ingest(c, paths, dest)
         c.repo.enqueue(claim_id, policy_number, refs, "workbench")
         c.repo.audit(claim_id, "workbench", "received", {"files": len(refs)})
+        kick()
         return {"claim_id": claim_id, "status": "queued"}
 
     def summary(r, flags: dict | None = None) -> dict:
@@ -329,11 +393,18 @@ def create_app(settings: Settings | None = None, ctx: Context | None = None, sta
                 "legal_hold": bool(r["legal_hold"]), "purged": r["purged_at"] is not None}
 
     @app.api_route("/api/work", methods=["GET", "POST"])           # GET as well: that is what Vercel Cron sends
-    def work():
+    def work(user_agent: str = Header(default="")):
         """Serverless only: run waiting claims inside this request. Open screens send it on the side, so the screens themselves
         answer at once and can show the progress. Does nothing where a worker is running."""
-        nudge()
-        return {"queue_depth": C().repo.queue_depth()}
+        done, c = nudge(), C()
+        depth = c.repo.queue_depth()
+        if done and depth:
+            kick(wait_turn=False)                                       # time is up but claims are left: carry on in a new request
+        if user_agent.startswith("vercel-cron"):                        # once a day: pieces of uploads that were never finished
+            for key, created, _ in list(c.blobs.iter("parts/")):
+                if created < time.time() - 86400:
+                    c.blobs.delete(key)
+        return {"queue_depth": depth}
 
     @app.get("/api/claims")
     def list_claims(response: Response, view: str = "work", status: str | None = None, lane: str | None = None,
@@ -453,7 +524,7 @@ def create_app(settings: Settings | None = None, ctx: Context | None = None, sta
             raise HTTPException(410, "the original was purged under the retention policy")
         c.repo.audit(claim_id, who, "officer.document_downloaded", {"index": i, "key": key})
         ctype = mimetypes.guess_type(key)[0] or "application/octet-stream"
-        return Response(data, media_type=ctype, headers={"Content-Disposition": f'inline; filename="{claim_id}-{i + 1}{Path(key).suffix}"', "X-Content-Type-Options": "nosniff"})
+        return _file_response(data, ctype, {"Content-Disposition": f'inline; filename="{claim_id}-{i + 1}{Path(key).suffix}"', "X-Content-Type-Options": "nosniff"})
 
     @app.post("/api/claims/{claim_id}/hold")
     def legal_hold(claim_id: str, on: bool = True, who: str = Depends(officer)):
@@ -745,7 +816,7 @@ def create_app(settings: Settings | None = None, ctx: Context | None = None, sta
         return _engine().start()
 
     @app.post("/api/intake/{sid}/message", response_model=IntakeReply)
-    def intake_message(sid: str, request: Request, text: str = Form(""), files: list[UploadFile] = File(default=[])):
+    def intake_message(sid: str, request: Request, text: str = Form(""), files: list[UploadFile] = File(default=[]), big: str = Form("")):
         _limit(request)
         if len(text) > 4000:
             raise HTTPException(413, "message too long")
@@ -770,8 +841,14 @@ def create_app(settings: Settings | None = None, ctx: Context | None = None, sta
                 q = tmp / f"{i:02d}{suffix if suffix.isalnum() or suffix.startswith('.') and suffix[1:].isalnum() else ''}"
                 p.rename(q)
                 saved.append((f.filename or "file", q))
+            for name, p in _join_pieces(big, tmp)[:10]:
+                suffix = Path(name).suffix.lower()
+                saved.append((name, p.rename(p.with_name(p.name + (suffix if re.fullmatch(r"\.[a-z0-9]{1,5}", suffix) else "")))))
             try:
-                return _engine().message(sid, text, saved)
+                reply = _engine().message(sid, text, saved)
+                if reply.stage == "submitted":
+                    kick()
+                return reply
             except KeyError:
                 raise HTTPException(404, "unknown conversation; start a new one")
         finally:
@@ -805,7 +882,7 @@ def create_app(settings: Settings | None = None, ctx: Context | None = None, sta
         if d.kind == "converted" and not base.lower().endswith(".pdf"):
             base = base.rsplit(".", 1)[0] + ".pdf"
         disp = "attachment" if download else "inline"
-        return Response(data, media_type=ctype, headers={"Content-Disposition": f'{disp}; filename="{base}"', "X-Content-Type-Options": "nosniff",
+        return _file_response(data, ctype, {"Content-Disposition": f'{disp}; filename="{base}"', "X-Content-Type-Options": "nosniff",
                                                          "Cache-Control": "private, max-age=300"})   # no CSP sandbox: Chrome refuses to show PDFs under it
 
     @app.get("/api/intake/{sid}/docs/{i}/thumb")

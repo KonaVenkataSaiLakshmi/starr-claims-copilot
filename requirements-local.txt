@@ -6,3 +6,4 @@ pytesseract>=0.3.10
 pdfplumber>=0.11
 pypdf>=4.0
 boto3>=1.34
+confluent-kafka>=2.4      # only used with EVENT_SINK=kafka
