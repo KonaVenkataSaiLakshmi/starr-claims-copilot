@@ -66,7 +66,7 @@ Follow [VERCEL.md](VERCEL.md): Azure OCR + Postgres, set the environment variabl
 | File a claim as an officer | **New claim**, policy number (required), claim id (optional, generated if blank), attach files |
 | Read the reasoning | open the claim: **Policy calculation** shows each deduction with its clause; **Fields** links each value to the page it came from |
 | See why it was held | **Signals** lists fraud flags with the page they were found on |
-| Decide | **Approve** (the recommended outcome) or **Override** with a reason; both are written to the audit log, then pushed to the core once (idempotent `RequestId`) |
+| Decide | **Confirm** the recommended decision or **Override** with a reason; both are written to the audit log, then pushed to the core once (idempotent `RequestId`) |
 | Ask about a claim | **Assistant** (bottom right): a patient name, claim id or policy number; "prescriptions", "audit", "which claims have pantoprazole" |
 | Machine-readable record | claim tab **Metadata**: collapsible JSON of everything that was extracted and decided |
 

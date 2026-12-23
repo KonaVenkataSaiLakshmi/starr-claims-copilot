@@ -1,5 +1,9 @@
 # Changelog
 
+## Officer confirms by name (23 Dec)
+- The claim page button names what is being confirmed ("Confirm reject · ₹0"); it used to say "Approve" on a claim recommended for rejection. A claim to investigate has nothing to confirm: the officer decides with a reason.
+- Fixed: with a start date from the policy core, the new clause review stopped the claim with an error (v1.0.3 only). Covered by a test now.
+
 ## Rules 2026-12-23.v2: stricter matching and switches for the model (23 Dec)
 - **Retrieval**: when the parser misses the name, a date or the diagnosis, the model may point to it. Used only if its quote is on the page word for word with the field's label; dates are read again from the quote by code. The claim is marked and never goes to the fast track. Day-first dates (12/10/2026) are understood here.
 - **Decision**: a gallbladder stone is no longer treated as a kidney stone, an umbilical hernia as an inguinal one, a hip as a knee, or acute kidney injury and stroke as accidents. TKR, PCNL, "calculus of ureter" are now recognised.

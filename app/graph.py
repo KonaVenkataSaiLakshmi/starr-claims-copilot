@@ -70,7 +70,7 @@ def _cite(pol, clause: str, cfg: dict) -> dict:
 def _review_facts(s: "ClaimState", pol) -> dict:
     """What the model needs to judge the clauses. No name, policy number or hospital: it is sent outside."""
     f, adj, m = s["ca"].fields, s["adj"], s["member"]
-    adm, dis, start = f["admission_date"]["value"], f["discharge_date"]["value"], m.first_policy_start
+    adm, dis, start = parse_iso(f["admission_date"]["value"]), parse_iso(f["discharge_date"]["value"]), m.first_policy_start
     bill = s["ca"].bill
     room = {k: bill.fields[k].value for k in ("room_type", "room_rate", "room_days") if bill and k in bill.fields}
     return {"plan": pol.plan if pol else None, "diagnosis": f["diagnosis"]["value"], "procedure": f["procedure"]["value"],

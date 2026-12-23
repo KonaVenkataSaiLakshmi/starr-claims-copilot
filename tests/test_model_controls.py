@@ -111,7 +111,9 @@ def run(tmp_path, monkeypatch):
     import app.graph as graph
     real = graph.analyze_files
 
-    def go(name, llm, blank=None, controls=None):
+    def go(name, llm, blank=None, controls=None, start=None):
+        if start:                                                       # the policy core answered, as on the live site
+            monkeypatch.setattr("app.pipeline.resolve_member", lambda *a: Member(plan="smart", sum_insured=D(500000), dob=date(1980, 1, 1), first_policy_start=start, source="soap"))
         rules = tmp_path / name / "rules"
         rules.mkdir(parents=True)
         c = yaml.safe_load((ROOT / "rules/2026-12-23.v2.yaml").read_text())
@@ -151,6 +153,16 @@ def test_the_model_reviews_an_approved_claim_and_can_only_slow_it_down(run):
     assert run("differ-off", Stand([clause("5.2", True, "outside India are excluded")]), controls={"disagreement_leaves_fast_track": False})["lane"] == "fast_track"
     down = run("down", Stand(fail=True))
     assert (down["decision"], down["lane"], down["clause_review"]["status"]) == ("approve", "standard", "unavailable")
+
+
+def test_cover_time_from_the_policy_core_reaches_the_model(run):
+    ok = Stand([clause("5.1", True, "documentation charges")])
+    r = run("core", ok, start=date(2020, 1, 15))
+    adm = date.fromisoformat(r["fields"]["admission_date"])
+    assert r["decision"] == "approve" and r["clause_review"]["status"] == "done"
+    assert f"days of cover before admission: {(adm - date(2020, 1, 15)).days}\n" in ok.sent[0] and "first policy start date: 2020-01-15" in ok.sent[0]
+    late = run("new-policy", Stand([clause("3.1", True, "within 30 days of the first policy start")]), start=date.fromordinal(adm.toordinal() - 5))
+    assert (late["decision"], late["payable_amount"], late["clause_review"]["notes"]) == ("reject", 0, [])
 
 
 def test_a_field_the_model_found_is_used_and_marked_or_switched_off(run):
