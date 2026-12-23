@@ -100,7 +100,7 @@ def full_claim(**said_by_model):
 def test_the_model_may_quote_the_record_and_the_policy_but_must_say_so(reply, mode):
     llm = fake(good(reply))
     out = answer(llm, QUESTION, full_claim())
-    assert out["mode"] == mode and "[record - what the system" in llm.sent[0]["messages"][0]["content"]
+    assert out["mode"] == mode and "[record] (what the system" in llm.sent[0]["messages"][0]["content"]
     if mode == "llm":
         assert out["clauses"] == ["3.1"] and out["record"] and "[claim record]" in out["answer"]
 
@@ -205,14 +205,16 @@ def test_groq_request_and_answer():
 
 
 @pytest.mark.parametrize("reply,pages,shown", [
-    ("R\u202fMehta 【p.1】", [1], "R Mehta [p.1]"), ("R Mehta [page 1]", [1], "R Mehta [p.1]"), ("R Mehta 【p. 1†L2】", [1], "R Mehta [p.1]"), ("R Mehta [p.1; Record]", [1], "R Mehta [p.1][claim record]")])
+    ("R\u202fMehta 【p.1】", [1], "R Mehta [p.1]"), ("R Mehta [page 1]", [1], "R Mehta [p.1]"), ("R Mehta 【p. 1†L2】", [1], "R Mehta [p.1]"), ("R Mehta [p.1; Record]", [1], "R Mehta [p.1][claim record]"),
+    ("R Mehta [page 1 - discharge]", [1], "R Mehta [p.1]"), ("R Mehta (p. 1)", [1], "R Mehta [p.1]"),
+    ("The doctor was R Mehta.", [1], "The doctor was R Mehta [p.1]")])
 def test_the_ways_a_model_writes_a_citation_are_understood(reply, pages, shown):
     out = answer(groq(said(reply)), QUESTION, {**CLAIM, "record": "Decided: approve."})
     assert (out["mode"], out["citations"], out["answer"]) == ("llm", pages, shown)
 
 
 def test_the_officer_is_told_when_the_model_was_not_used():
-    assert "did not name its source" in answer(groq(said("R Mehta")), QUESTION, CLAIM)["answer"]
+    assert "did not name its source" in answer(groq(said("It was a good doctor")), QUESTION, CLAIM)["answer"]
     assert "not in this claim" in answer(groq(said("S Kapoor paid 999999 [p.1]")), QUESTION, CLAIM)["answer"]
     assert "free limit" in answer(groq(status=429, headers={"retry-after": "30"}), QUESTION, CLAIM)["answer"]
 
@@ -238,7 +240,7 @@ def test_long_claim_is_trimmed_for_groq_and_the_model_is_told():
     llm = groq(said("R Mehta [p.9]"))
     answer(llm, QUESTION, {"pages": pages, "fields": {}})
     sent = llm.sent[0][2]["messages"][1]["content"]
-    assert len(sent) < 13_000 and "[page 9 - summary]" in sent and "Not shown for length: pages" in sent
+    assert len(sent) < 13_000 and "[p.9] (summary)" in sent and "Not shown for length: pages" in sent
     claude = fake(good("x"))
     answer(claude, QUESTION, {"pages": pages, "fields": {}})
     assert "Not shown" not in claude.sent[0]["messages"][0]["content"]

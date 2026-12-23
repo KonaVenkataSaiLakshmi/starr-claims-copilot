@@ -55,6 +55,10 @@ def _numbers(text: str) -> set[float]:
     return {float(n.replace(",", "")) for n in _NUM.findall(text or "")}
 
 
+def has_facts(text: str) -> bool:
+    return bool(_NUM.search(text) or _NAME.search(text))
+
+
 def unsupported(text: str, source: str) -> list[str]:
     """Numbers and proper names in `text` that `source` does not contain."""
     body = re.sub(r"(?m)^\s*\d+[.)]\s", " ", _CITE.sub(" ", text or ""))          # citations and list numbers are not facts

@@ -22,7 +22,7 @@ from typing import Protocol
 import httpx
 from rapidfuzz import fuzz
 
-from .grounding import only_date, rank, unsupported
+from .grounding import has_facts, only_date, rank, unsupported, words
 from .injection import clean, fence, scan
 
 log = logging.getLogger(__name__)
@@ -112,7 +112,7 @@ def plain(text: str) -> str:
     return text.translate(_TYPOGRAPHY)
 
 
-_PART = re.compile(r"(?i)^(?:(p|pg|pages?|cl|clauses?)\b\.?\s*)?(\d+(?:\.\d+)*)(?:†.*)?$")
+_PART = re.compile(r"(?i)^(?:(p|pg|pages?|cl|clauses?)\.?\s*)?(\d+(?:\.\d+)*)(?:\s*[-–—:†].*)?$")
 
 
 def _cites(text: str) -> str:
@@ -120,7 +120,7 @@ def _cites(text: str) -> str:
     def one(m: re.Match) -> str:
         out, kind = [], ""
         for part in re.split(r"\s*(?:[,;&]|\band\b)\s*", m[1].strip()):
-            if part.lower() in ("record", "claim record"):
+            if re.match(r"(?i)(claim )?record\b", part):
                 out.append("[record]")
                 continue
             hit = _PART.match(part)
@@ -129,7 +129,18 @@ def _cites(text: str) -> str:
                 return m[0]
             out.append(f"[p.{hit[2]}]" if kind.startswith("p") else f"[cl. {hit[2]}]")
         return "".join(out)
-    return re.sub(r"\[([^\[\]\n]{1,60})\]", one, text)
+    return re.sub(r"\[([^\[\]\n]{1,60})\]", one, re.sub(r"(?i)\((p(?:g|age)?\.? ?\d+|cl(?:ause)?\.? ?\d+(?:\.\d+)*|record)\)", r"[\1]", text))
+
+
+def _find_source(text: str, question: str, chosen: dict[int, str]) -> str:
+    """The model named no source. Code looks for the first page that holds every number and name of the answer, or every word it adds to the question."""
+    said = text.strip().rstrip(".")
+    new = words(said) - words(question)
+    for n in sorted(chosen):
+        page = chosen[n]
+        if not unsupported(said, page) and (has_facts(said) or new and new <= words(page)):
+            return f"{said} [p.{n}]"
+    return text
 
 
 class OpenAICompatLLM:
@@ -443,21 +454,22 @@ def answer(llm: LLM, question: str, claim_ctx: dict) -> dict:
     chosen, room = {}, llm.context_chars
     for i in order:
         p = pages[i]
-        block = f"[page {p['page']} - {p['type']}]\n{_best_part(question, p['text'] or '', 2500)}"
+        block = f"[p.{p['page']}] ({p['type']})\n{_best_part(question, p['text'] or '', 2500)}"
         if len(block) <= room:
             chosen[p["page"]] = block
             room -= len(block)
     ctx = "\n\n".join(chosen[n] for n in sorted(chosen))
     clauses = claim_ctx.get("clauses") or {}
     if claim_ctx.get("record"):
-        ctx += "\n\n[record - what the system calculated and decided]\n" + clean(claim_ctx["record"])
+        ctx += "\n\n[record] (what the system calculated and decided)\n" + clean(claim_ctx["record"])
     ctx += "".join(f"\n\n[cl. {c}] {text}" for c, text in clauses.items())
     fields = json.dumps({k: _said(v) if isinstance(v, str) else v for k, v in claim_ctx.get("fields", {}).items()}, default=str)
     left_out = [str(p["page"]) for p in pages if p["page"] not in chosen]
     note = f"\n\n(Not shown for length: pages {', '.join(left_out)}. If the answer is not above, say it may be on those pages.)" if left_out else ""
     body, warn = fence(f"{ctx}{note}\n\nExtracted fields: {fields}")
     system = ("Answer the claims officer's question using ONLY the text below. Work out what they are asking, even when it is short or misspelt. "
-              "Cite the source of every fact: a page like [p.2], a policy clause like [cl. 3.2], or [record] for what was calculated or decided. "
+              "End every sentence with its source in square brackets: a page [p.2], a policy clause [cl. 3.2], or [record] for what was calculated or decided. "
+              "Example: The patient was admitted on 2026-01-05 [p.2]. "
               "Whether the claim is paid, reduced or rejected, and why, comes only from the record: report it, never judge it yourself. "
               f"If the text does not contain the answer, reply with exactly {NOT_FOUND} and nothing else. "
               "Copy amounts, dates and names as printed; never calculate, guess or use outside knowledge. "
@@ -472,6 +484,8 @@ def answer(llm: LLM, question: str, claim_ctx: dict) -> dict:
     text = _cites(text)
     if NOT_FOUND in text:
         return unknown_answer(pages, usage)
+    if not re.search(r"\[(p\.\d|cl\. \d|record\])", text):
+        text = _find_source(text, question, chosen)
     cited = sorted({int(n) for n in re.findall(r"\[p\.\s*(\d+)\]", text)})
     by_clause = sorted(set(re.findall(r"\[cl\.\s*(\d+(?:\.\d+)*)\]", text)))
     by_record = bool(claim_ctx.get("record")) and "[record]" in text
