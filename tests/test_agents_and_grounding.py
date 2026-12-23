@@ -186,6 +186,19 @@ def test_public_address(client, monkeypatch):
     assert Settings().public_base_url == "https://starr.vercel.app"
 
 
+@pytest.mark.parametrize("network", [True, False, None])
+def test_hook_downloads_links_whatever_the_network_flag_says(client, monkeypatch, network):
+    """`network` is about the hospital (policy clause 1.2). Claims sent with false were once refused with a 400."""
+    import app.main as m
+    got = []
+    monkeypatch.setattr(m, "download_files", lambda urls, dest, allow_private=False: got.append(urls) or [])
+    body = {"claim_id": "NET1", "policy_number": "STH2400074", "files": ["https://x.example/a.pdf"]}
+    r = client.post("/api/eval/claims", json=body if network is None else {**body, "network": network})
+    assert r.status_code == 200 and got == [body["files"]]
+    assert next(c for c in client.get("/api/claims").json() if c["claim_id"] == "NET1")["network"] is network
+    assert client.post("/api/eval/claims", json={**body, "files": ["/etc/passwd"], "network": network}).status_code == 400
+
+
 @pytest.mark.parametrize("reread,flagged", [("Age / Sex: 52 / F", False), ("Age / Sex: 92 / F", True)])
 def test_core_age_check_reads_the_page_again_before_it_accuses(monkeypatch, reread, flagged):
     from types import SimpleNamespace as N

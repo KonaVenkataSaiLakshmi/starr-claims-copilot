@@ -91,6 +91,15 @@ def test_skills_are_pluggable_and_self_describing(client):
     assert "plugin_demo" in ask(client, "help")["answer"]
 
 
+def test_document_answers_come_with_page_previews(client):
+    for q in ("show the receipts for CLM004", "status of CLM004"):
+        j = ask(client, q)
+        pics, files = [s for s in j["sources"] if s.get("image")], [s for s in j["sources"] if s.get("url")]
+        assert pics and files and "/api/claims/" not in j["answer"], q                          # pictures and buttons, not raw addresses
+        r = client.get(pics[0]["image"])
+        assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg"
+
+
 def test_report_and_documents_endpoints(client):
     r = client.get("/api/claims/CLM004/report", headers=H).json()
     assert {f["key"] for f in r["fields"]} >= {"patient_name", "total_billed"} and r["confidence"]["level"] in ("high", "medium", "low")

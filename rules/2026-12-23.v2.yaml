@@ -57,7 +57,7 @@ excluded:
   match: '(?<!non.)cosmetic|self.?inflicted'
 
 # Extra co-pay rules evaluated in addition to the one in each policy wording.
-# Each: {id, clause, pct, text, when: {plan, claim_type, min_age, max_age}} - all `when` keys must match; an unknown key is an error.
+# Each: {id, clause, pct, text, when: {plan, claim_type, min_age, max_age, network}} - all `when` keys must match; an unknown key is an error.
 extra_copay_rules: []
 
 # What the AI model may do. It never sets an amount or a decision: these switches only control what it reads and who looks next.

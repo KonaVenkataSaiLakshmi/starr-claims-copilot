@@ -14,6 +14,10 @@
   const fab = h("button", { class: "afab primary", onclick: toggle }, "Officer chatbot");
   document.body.append(drawer, fab);
   function toggle() { open = !open; drawer.hidden = !open; if (open) { input.focus(); if (!log.children.length) sid ? openChat(sid) : hello(); } }
+  function preview(s) {                                               // the page as a large picture; Esc or a click closes it
+    const d = h("dialog", { class: "apreview", onclick: () => d.close(), onclose: () => d.remove() }, h("b", {}, `${s.claim} · page ${s.page} · ${s.label}`), h("img", { src: s.image, alt: `Page ${s.page}, ${s.label}` }));
+    document.body.append(d); d.showModal();
+  }
   function hello() { say("a", "Name a patient or a claim id, then ask for their report, calculation, fraud flags, audit, confidence or receipts. Type “help” for everything I can do. I only open the claim you name."); }
   function say(role, text) { const d = h("div", { class: "amsg " + role }, text); log.append(d); log.scrollTop = 1e9; return d; }
   function clear() { log.replaceChildren(); focus.replaceChildren(); chips.replaceChildren(); note.textContent = ""; }
@@ -36,6 +40,8 @@
       const r = await api("/api/assistant", { method: "POST", body: JSON.stringify({ text, session_id: sid }) });
       sid = r.session_id; sessionStorage.setItem("asst_sid", sid); Chats.touch("assistant", sid, Chats.get("assistant", sid) ? null : text); wait.textContent = r.answer;
       showFocus(r.focus);
+      const pics = r.sources.filter(s => s.image);
+      if (pics.length) wait.append(h("div", { class: "athumbs" }, pics.map(s => h("button", { class: "athumb", title: `Preview page ${s.page}: ${s.label}`, onclick: () => preview(s) }, h("img", { src: s.image, alt: `Page ${s.page}, ${s.label}`, loading: "lazy" }), h("span", {}, `p.${s.page} ${s.label}`)))));
       for (const s of r.sources.filter(s => s.url)) wait.append(h("div", {}, h("a", { class: "lnk", onclick: () => openWithAuth(s.url).catch(e => alert(e.message)) }, "Open " + s.type)));
       chips.replaceChildren(...r.followups.map(f => h("button", { class: "achip", onclick: () => ask(f) }, f)));
       note.textContent = `Loaded: ${r.retrieved.claims.length ? r.retrieved.claims.join(", ") : "nothing"}${r.retrieved.sections.length ? " (" + r.retrieved.sections.join(", ") + ")" : ""} · memory ${r.context.turns_kept} turn(s), ~${r.context.approx_tokens} tokens`;

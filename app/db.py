@@ -106,9 +106,10 @@ _V9 = ["""CREATE TABLE IF NOT EXISTS tickets(ticket_id TEXT PRIMARY KEY, claim_i
          closed_by TEXT, closed_at DOUBLE PRECISION)""",
        "CREATE UNIQUE INDEX IF NOT EXISTS tickets_one_open ON tickets(claim_id) WHERE status='open'",          # a claim has at most one open ticket
        "CREATE INDEX IF NOT EXISTS tickets_status ON tickets(status, created)"]
+_V10 = ["ALTER TABLE claims ADD COLUMN network INTEGER"]                             # network hospital (clause 1.2): 1 yes, 0 no, NULL not told
 MIGRATIONS: list[tuple[int, str]] = [(1, "base schema"), (2, "intake sessions + relay cursor"), (3, "patient lookup index"),
                                      (4, "prescription knowledge base"), (5, "per-page text table"), (6, "policy lookup index"), (7, "database blob store"),
-                                     (8, "clause reviews to finish"), (9, "support tickets")]
+                                     (8, "clause reviews to finish"), (9, "support tickets"), (10, "network hospital")]
 
 
 class _Tx:
@@ -215,26 +216,26 @@ class Repo:
                 if version in have:
                     continue
                 ddls = {1: _TABLES + [_AUDIT["pg" if self.pg else "sqlite"]] + _INDEXES,
-                        2: _V2, 3: _V3, 4: _V4, 5: _V5, 6: _V6, 8: _V8, 9: _V9, 7: [d.replace("%BYTES%", "BYTEA" if self.pg else "BLOB") for d in _V7]}[version]
+                        2: _V2, 3: _V3, 4: _V4, 5: _V5, 6: _V6, 8: _V8, 9: _V9, 10: _V10, 7: [d.replace("%BYTES%", "BYTEA" if self.pg else "BLOB") for d in _V7]}[version]
                 for ddl in ddls:
                     t.x(ddl)
                 t.x("INSERT INTO schema_version VALUES(?,?,?)", (version, name, time.time()))
 
     # ------------------------------------------------------------------ claims / queue
-    def enqueue(self, claim_id: str, policy_number: str, files: list[str], source: str = "api") -> None:
+    def enqueue(self, claim_id: str, policy_number: str, files: list[str], source: str = "api", network: bool | None = None) -> None:
         """(Re)queue a claim. Re-submitting the same claim_id replaces the previous run (idempotent)."""
         now = time.time()
         with self._tx() as t:
             for tbl in ("pages", "bills", "bill_pages", "claim_flags", "claim_deductions", "claim_files", "kb_prescriptions", "kb_pages"):
                 t.x(f"DELETE FROM {tbl} WHERE claim_id=?", (claim_id,))
-            t.x("""INSERT INTO claims(claim_id, policy_number, status, step, progress, attempts, source, files, received_at, day, next_run)
-                   VALUES(?,?,'queued','queued','{}',0,?,?,?,?,0)
+            t.x("""INSERT INTO claims(claim_id, policy_number, status, step, progress, attempts, source, files, received_at, day, next_run, network)
+                   VALUES(?,?,'queued','queued','{}',0,?,?,?,?,0,?)
                    ON CONFLICT(claim_id) DO UPDATE SET policy_number=excluded.policy_number, status='queued', step='queued',
                      progress='{}', attempts=0, error=NULL, files=excluded.files, received_at=excluded.received_at, day=excluded.day,
                      started_at=NULL, finished_at=NULL, next_run=0, lease_until=0, result=NULL, analysis_key=NULL, member=NULL,
                      decision=NULL, payable=NULL, billed=NULL, cost_inr=NULL, lane=NULL, lane_rank=NULL, patient=NULL,
-                     final_decision=NULL, final_payable=NULL, officer=NULL, decided_at=NULL, push_state=NULL, purged_at=NULL, review_due=NULL""",
-                (claim_id, policy_number, source, json.dumps(files), now, time.strftime("%Y-%m-%d", time.localtime(now))))
+                     final_decision=NULL, final_payable=NULL, officer=NULL, decided_at=NULL, push_state=NULL, purged_at=NULL, review_due=NULL, network=excluded.network""",
+                (claim_id, policy_number, source, json.dumps(files), now, time.strftime("%Y-%m-%d", time.localtime(now)), None if network is None else int(network)))
             t.xmany("INSERT INTO claim_files VALUES(?,?) ON CONFLICT DO NOTHING",
                     [(claim_id, f[5:]) for f in files if f.startswith("blob:")])
 
@@ -445,7 +446,7 @@ class Repo:
         return "failed"
 
     _LIGHT = ("claim_id, policy_number, status, step, progress, error, received_at, finished_at, decision, payable, billed, lane, "
-              "patient, final_decision, final_payable, officer, decided_at, push_state, legal_hold, purged_at, rules_version")
+              "patient, final_decision, final_payable, officer, decided_at, push_state, legal_hold, purged_at, network, rules_version")
 
     # The officer's queue filters. Each is served by a partial index, so decided history never slows them.
     VIEWS = {

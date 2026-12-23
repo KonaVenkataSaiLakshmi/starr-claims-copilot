@@ -110,7 +110,7 @@ class EvalClaim(BaseModel):
     claim_id: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")
     policy_number: str = Field(min_length=1, max_length=40)
     files: list[str] = Field(min_length=1, max_length=MAX_FILES)
-    network: bool = True
+    network: bool | None = None            # was the hospital a network hospital (policy clause 1.2)? It says nothing about where the files are
 
 
 class DecisionIn(BaseModel):
@@ -240,7 +240,7 @@ def create_app(settings: Settings | None = None, ctx: Context | None = None, sta
         def eval_submit(body: EvalClaim, request: Request):
             c = C()
             dest = st.data_dir / "uploads" / body.claim_id
-            if body.network:
+            if all("://" in f for f in body.files):
                 paths = download_files(body.files, dest, allow_private=bool(st.download_allow_hosts == "*"))
             else:                                                       # local files, only under the data dir
                 root = (st.data_dir / "uploads").resolve()
@@ -251,8 +251,8 @@ def create_app(settings: Settings | None = None, ctx: Context | None = None, sta
                         raise HTTPException(400, "local files must live under the uploads directory")
                     paths.append(str(p))
             refs = _ingest(c, paths, dest)
-            c.repo.enqueue(body.claim_id, body.policy_number, refs, "eval")
-            c.repo.audit(body.claim_id, "eval-hook", "received", {"files": len(refs)})
+            c.repo.enqueue(body.claim_id, body.policy_number, refs, "eval", body.network)
+            c.repo.audit(body.claim_id, "eval-hook", "received", {"files": len(refs), "network": body.network})
             kick()
             base = st.public_base_url or str(request.base_url).rstrip("/")
             return {"status_url": f"{base}/api/eval/claims/{body.claim_id}/status"}
@@ -391,7 +391,7 @@ def create_app(settings: Settings | None = None, ctx: Context | None = None, sta
                 "processing_s": round(fin - r["received_at"], 2) if fin else None,
                 "final_decision": r["final_decision"], "final_payable": r["final_payable"], "officer": r["officer"],
                 "decided_at": r["decided_at"], "push_state": r["push_state"], "error": r["error"],
-                "legal_hold": bool(r["legal_hold"]), "purged": r["purged_at"] is not None}
+                "network": None if r["network"] is None else bool(r["network"]), "legal_hold": bool(r["legal_hold"]), "purged": r["purged_at"] is not None}
 
     @app.api_route("/api/work", methods=["GET", "POST"])           # GET as well: that is what Vercel Cron sends
     def work(user_agent: str = Header(default="")):
@@ -729,7 +729,7 @@ def create_app(settings: Settings | None = None, ctx: Context | None = None, sta
             raise HTTPException(409, "claim is still being processed")
         if r["final_decision"] and r["officer"] != AUTO_OFFICER:
             raise HTTPException(409, "an officer has already decided this claim")
-        c.repo.enqueue(claim_id, r["policy_number"], json.loads(r["files"]), "retry")
+        c.repo.enqueue(claim_id, r["policy_number"], json.loads(r["files"]), "retry", None if r["network"] is None else bool(r["network"]))
         c.repo.audit(claim_id, who, "officer.retried", {"previous_status": r["status"]})
         return {"claim_id": claim_id, "status": "queued"}
 

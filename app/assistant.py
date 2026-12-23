@@ -339,7 +339,7 @@ class Assistant:
         self._save(m)
         info = self._focus_info(m)
         ctx_chars = sum(len(t.q) + len(t.a) for t in m.turns)
-        return Reply(session_id=m.session_id, answer=a, skill=skill, focus=info, sources=sources[:12], followups=follow[:4],
+        return Reply(session_id=m.session_id, answer=a, skill=skill, focus=info, sources=sources[:80], followups=follow[:4],
                      retrieved={**retrieved, "scanned": "index lookup by patient/claim id; no other claim was read"},
                      context={"turns_kept": len(m.turns), "focus": len(m.focus), "discussed": len(m.discussed), "approx_tokens": ctx_chars // 4,
                               "policy": f"last {MAX_TURNS} turns + focus ≤ {MAX_FOCUS} claims; earlier turns are never replayed to a model"},

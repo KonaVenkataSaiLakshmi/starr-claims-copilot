@@ -63,7 +63,7 @@ Full design: [ARCHITECTURE.md](ARCHITECTURE.md)
 | **Robustness** (23 blurred, rotated or tampered copies) | 23 of 23 |
 | **Scale** | 395 claims an hour with one worker; about 230 are needed for 40,000 a month in office hours |
 | **Cost** | ₹0.025 of computing per claim, without the language model |
-| **Tests** | 365, on SQLite and PostgreSQL, none skipped |
+| **Tests** | 370, on SQLite and PostgreSQL, none skipped |
 | **Runs on** | Docker Compose, a single container, or Vercel |
 
 ## Feature status
@@ -254,7 +254,7 @@ The live demo needs no user name or password.
 | To act as | Do this |
 |---|---|
 | Officer | open the [workbench](https://starr-claims-copilot-gray.vercel.app) and pick **Pilot officer 1** to **5** at the top right. The name is recorded with every decision |
-| Claimant | open the [claimant chatbot](https://starr-claims-copilot-gray.vercel.app/chat) and give a sample claim id, such as `CLM035` |
+| Claimant | open the [claimant chatbot](https://starr-claims-copilot-gray.vercel.app/chat) and give a sample claim id with its policy number, such as `CLM035 STH2403219` |
 | Automated test | call [the test hook](#api-and-test-hook); it needs no key |
 
 For the policy core, use the sandbox login from the brief in `SOAP_USER` and `SOAP_PASSWORD`. It is not kept in this repository.
@@ -337,7 +337,7 @@ curl $HOST/api/eval/claims/C1/status
 #            "fields":{"patient_name","admission_date","discharge_date","diagnosis","total_billed"},
 #            "fraud_flags":["duplicate_bill|impossible_dates|total_mismatch|name_age_mismatch"]}}
 ```
-Downloads are http(s) only, size-limited, retried, and blocked from private addresses.
+`network` says whether the hospital is a network hospital (policy clause 1.2). It is stored with the claim, and a co-pay rule can depend on it. Downloads are http(s) only, size-limited, retried, and blocked from private addresses.
 
 <details><summary><b>Other endpoints</b></summary>
 

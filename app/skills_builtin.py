@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import time
+from urllib.parse import quote
 
 from . import explain
 from .skills import REGISTRY, SkillResult, skill
@@ -16,6 +17,12 @@ def _unfinished(r: dict) -> SkillResult | None:
     if "fields" not in r:
         return SkillResult(f"Claim {r['claim_id']} is {r['status']}; there is no extracted data or calculation yet.", followups=["audit trail"])
     return None
+
+
+def _previews(cid: str, r: dict, docs: list[dict]) -> list[dict]:
+    """What the officer chatbot shows as pictures: every page read, then the original files (opening one is audited)."""
+    return ([{"type": "page", "claim": cid, "page": p["idx"] + 1, "label": p["doc_type"], "image": f"/api/claims/{quote(cid, safe='')}/pages/{p['idx']}/image"} for p in r["pages"]] +
+            [{"type": d["name"], "claim": cid, "url": d["url"]} for d in docs if d["available"]])
 
 
 @skill("claim_summary", "Case file for a claim or patient: status, documents, prescriptions, payable, signals, latest activity", [r"\b(summar\w*|overview|status|tell me about|what happened|details|about|case|file)\b"], priority=90)
@@ -43,12 +50,11 @@ def claim_summary(sc):
                   ". Ask “prescription” for the scanned lines and OCR fixes.") if meds else "Prescriptions: page received but no medicine line could be read; open the original."
     else:
         rxline = "Prescriptions: none received."
-    links = "\n".join(f"  • {d['name']}: {d['url']}" for d in docs if d["available"])
     sig = ("Signals: " + "; ".join(f"{x['code']} ({x['detail']})" for x in r["signals"])) if r["signals"] else "Signals: none"
     last = "\n".join(f"  • {a['action']}" + (f" by {a['actor']}" if a['actor'] not in ('system',) else "") for a in [x for x in r["audit"] if not x["action"].startswith("assistant.") and not x["action"].endswith("_viewed")][-5:])
-    txt = "\n".join([head, stay, money, f"Documents: {kinds}", rxline, links and "Originals (each open is audited):\n" + links, sig,
+    txt = "\n".join([head, stay, money, f"Documents: {kinds}", rxline, sig,
                      f"Reading confidence: {r['confidence']['level']}", "Latest activity:\n" + last]).replace("\n\n", "\n")
-    return SkillResult(txt, [{"type": "claim", "claim": sc.claim_id}], ["policy calculation", "fraud signals", "confidence", "audit trail", "receipts"])
+    return SkillResult(txt, [{"type": "claim", "claim": sc.claim_id}, *_previews(sc.claim_id, r, docs)], ["policy calculation", "fraud signals", "confidence", "audit trail", "receipts"])
 
 
 @skill("decision", "Why a claim was approved, reduced, rejected or queried, by whom, and the clause it rests on", explain.ASKS_DECISION, priority=12)
@@ -224,8 +230,8 @@ def documents(sc):
         return SkillResult(f"{sc.claim_id} has no analysed documents yet.")
     docs = sc.documents(sc.claim_id)
     pages = "\n".join(f"• page {p['idx'] + 1}: {p['doc_type']} (OCR {p['ocr_conf']}%)" + (" · Hindi" if p["script"] != "latin" else "") for p in r["pages"])
-    files = "\n".join(f"• {d['name']}: {d['url']}" if d["available"] else f"• {d['name']}: purged under retention" for d in docs)
-    return SkillResult(f"{len(docs)} file(s), {len(r['pages'])} page(s) for {sc.claim_id}:\n{pages}\nOriginals (each download is audited):\n{files}", [{"type": "page", "claim": sc.claim_id, "page": p["idx"] + 1} for p in r["pages"]], ["confidence", "audit trail"])
+    gone = "".join(f"\n• {d['name']}: purged under retention" for d in docs if not d["available"])
+    return SkillResult(f"{len(docs)} file(s), {len(r['pages'])} page(s) for {sc.claim_id}:\n{pages}{gone}", _previews(sc.claim_id, r, docs), ["confidence", "audit trail"])
 
 
 @skill("declared_vs_read", "What the claimant typed in chat versus what the documents say", [r"\b(declared|typed|claimant (said|wrote)|self.?reported|chat)\b"], priority=30)

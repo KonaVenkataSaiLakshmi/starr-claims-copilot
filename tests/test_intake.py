@@ -131,7 +131,9 @@ def test_bad_input_is_refused_politely(client, tmp_path):
 
 def test_chat_page_is_served(client):
     r = client.get("/chat")
-    assert r.status_code == 200 and "Claimant chatbot" in r.text and "Officer chatbot" in r.text
+    assert r.status_code == 200 and "Claimant chatbot" in r.text
+    # claimants must never reach the officer's answers from here, whatever this browser was used for before
+    assert "Officer chatbot" not in r.text and "/api/assistant" not in r.text and "X-Officer" not in r.text
 
 
 # ------------------------------------------------------------------ slot filling (answers to the bot's questions)

@@ -116,7 +116,7 @@ _ALLOWED = {
     "decision": {"approve_if_payable_ratio_at_least", "approve_cuts_allowed", "auto_decide", "auto_decide_max_inr"},
     "claim type": {"id", "sublimit_clause", "eyes_default", "specific_waiting"} | _MATCH,
     "co-pay rule": {"id", "clause", "pct", "when", "text"},
-    "co-pay condition": {"plan", "claim_type", "min_age", "max_age"},
+    "co-pay condition": {"plan", "claim_type", "min_age", "max_age", "network"},
     "model": set(MODEL_DEFAULTS), "accident": _MATCH, "excluded": _MATCH,
 }
 
@@ -224,6 +224,7 @@ def adjudicate(
     policies: dict[str, Policy],
     cfg: dict,
     eyes: int = 1,
+    network: bool | None = None,     # network hospital (clause 1.2); None = not told
 ) -> Adjudication:
     billed = sum((i["amount"] for i in items), Decimal(0))
     ct = detect_claim_type(cfg, diagnosis, procedure)
@@ -340,6 +341,8 @@ def adjudicate(
         else:
             trace.append(f"4.3: within cataract sub-limit INR {cap}")
 
+    if network is False:
+        trace.append("1.2: the hospital is not a network hospital")
     # ---- 5. co-pay (6.1 + any config rules)
     pct = Decimal(0)
     applied: list[tuple[str, Decimal]] = []
@@ -356,6 +359,11 @@ def adjudicate(
         if w.get("min_age") is not None and (age is None or age < w["min_age"]):
             continue
         if w.get("max_age") is not None and (age is None or age > w["max_age"]):
+            continue
+        if w.get("network") is not None and network is None:       # the rule depends on a fact nobody gave: a person must find out
+            missing.append("network_hospital")
+            continue
+        if w.get("network") is not None and network is not w["network"]:
             continue
         applied.append((rule.get("clause", rule["id"]), Decimal(str(rule["pct"]))))
     for clause, p in applied:

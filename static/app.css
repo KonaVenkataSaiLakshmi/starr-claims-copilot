@@ -90,3 +90,5 @@ line.flow{stroke-width:3;stroke-dasharray:4 8;opacity:.35}line.flow.live{opacity
 @media(max-width:900px){.agrid{grid-template-columns:1fr}.verdict{border-left:0;padding-left:0}}
 @media(prefers-reduced-motion:reduce){.agents *,.mark{animation:none!important;transition:none!important}}
 .stages{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px;margin-bottom:12px}.stages .card{margin:0;border-top:3px solid var(--brand)}.stages p{margin:6px 0;font-size:13px}.stages .gatetext{color:var(--ok)}.plan{margin:0;padding-left:18px;font-size:13px}.plan li{margin:5px 0}
+.athumbs{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.athumb{padding:3px;width:84px;font-size:11px;white-space:normal}.athumb img{display:block;width:100%;height:96px;object-fit:cover;object-position:top;border-radius:4px;margin-bottom:2px}
+.apreview{max-width:92vw;max-height:94vh;overflow:auto;cursor:zoom-out}.apreview img{display:block;max-width:min(860px,86vw);margin-top:8px}

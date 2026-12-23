@@ -1,5 +1,11 @@
 # Changelog
 
+## Test hook, claimant page, previews (24 Dec)
+- **Fixed: claims sent with `"network": false` were refused with a 400.** The hook read the field as "the files are on this machine"; it means the hospital is not a network hospital (policy clause 1.2). Links are now always downloaded, and the value is stored with the claim (migration 10).
+- **Rules**: a co-pay rule can now depend on the network hospital (`when: {network: false}`). No such rule is switched on, because the policy wordings have none. If a rule needs it and nobody said, a person is asked.
+- **Claimant page**: the officer mode is gone. A browser used in the workbench before could switch it to the officer's answers.
+- **Officer chatbot**: answers about a claim's documents show a picture of every page, with a larger preview, instead of raw addresses.
+
 ## Two chatbots, and support tickets (23 Dec)
 - **Claimant chatbot** shares only the status of a claim. Amounts, dates, reasons and what was read from the documents are no longer shown there. The reply is a Pydantic model that refuses any extra field.
 - **Support tickets**: "Raise a support ticket" asks what the claimant expects and sends it with the claim id to the new **Support** tab. The answer typed there appears when the claimant next checks the claim.

@@ -75,6 +75,10 @@ def _cite(pol, clause: str, cfg: dict) -> dict:
     return pol.cite(clause)
 
 
+def _network(row) -> bool | None:
+    return None if row.get("network") is None else bool(row["network"])
+
+
 def _review_facts(s: "ClaimState", pol) -> dict:
     """What the model needs to judge the clauses. No name, policy number or hospital: it is sent outside."""
     f, adj, m = s["ca"].fields, s["adj"], s["member"]
@@ -249,7 +253,7 @@ def build_claim_graph(ctx):
         adj = adjudicate(items=items, room=room, admission=ca.fields["admission_date"]["value"],
                          discharge=ca.fields["discharge_date"]["value"], diagnosis=dx, procedure=proc,
                          printed_age=age_f.value if age_f else None, member=s["member"], policies=ctx.policies, cfg=cfg,
-                         eyes=_eyes(f"{dx or ''} {proc or ''}"))
+                         eyes=_eyes(f"{dx or ''} {proc or ''}"), network=_network(s["row"]))
         billed = ca.fields["total_billed"]["value"] or Decimal(0)
         decision, reason = decide(adj, [f.code for f in s["flags"]], cfg, billed)
         return {"cfg": cfg, "bill_items": items, "adj": adj, "decision": decision, "reason": reason,
@@ -516,7 +520,7 @@ def build_copilot_graph(ctx):
         fields = d["result"]["fields"]
         adj = adjudicate(items=items, room=room, admission=fields["admission_date"], discharge=fields["discharge_date"],
                          diagnosis=fields["diagnosis"], procedure=None, printed_age=printed_age, member=member,
-                         policies=ctx.policies,
+                         policies=ctx.policies, network=_network(d["row"]),
                          cfg=next((c for c in ctx.all_cfgs if c["version"] == d["result"].get("rules_version")), ctx.cfg))
         before = d["result"]["payable_amount"]
         return {"answer": f"With {', '.join(changes)}: payable would be INR {int(adj.payable):,} (currently INR {before:,}). "
