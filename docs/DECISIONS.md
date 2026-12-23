@@ -10,7 +10,7 @@ Each entry: what we chose, why, and what it costs.
 6. **PostgreSQL queue, not a broker; bytes in object storage, not the database.** `SKIP LOCKED` leasing gives retries, crash recovery and horizontal workers (about 1,800 leases a second at 1M rows) with no extra service; files go to S3-compatible storage keyed by content hash so the database stays small and identical uploads cost nothing. SQLite and a local directory remain for a one-box pilot behind the same interfaces. *Cost:* two stateful services to run and back up (see docs/OPERATIONS.md); if you need event fan-out, publish from an outbox to Kafka.
 7. **Idempotent core pushes.** A deterministic `RequestId` per decision, an outbox, and reconcile-before-resend via `GetClaimStatus`, so a lost response never pays twice. An override is a new revision, so a reversal is a new instruction.
 8. **Local OCR by default, Azure where there is no host.** Tesseract on the deployment host keeps documents in India and costs nothing per page; Vercel has no system binaries, so `OCR_ENGINE=azure` (Document Intelligence, Central India) is the serverless path. The Azure path is untested for accuracy here. *Cost:* lower accuracy than a cloud OCR service, which is why the checksum and re-read logic exists.
-9. **No LLM in field location.** If the parser cannot find a field the claim is queried instead of asking a model to guess. *Cost:* more queries on unusual layouts.
+9. **A model may point to a field, never supply it.** If the parser misses a name, date or diagnosis, the model may name the line it is printed on. Code checks that the quote is on the page with its label, and reads a date again itself. Such a claim always goes to a person. *Cost:* one more call on unusual layouts.
 10. **Derived data is a cache, originals are the record.** Page JPEGs and OCR records expire by TTL and are regenerated on demand; originals are immutable, shared by hash, kept about 7 years after the decision and exempt while a legal hold is set; results, analysis and the audit chain are never deleted. *Cost:* opening a page of an old claim re-renders it (under a second).
 11. **Dashboards read rollups, not the claims table.** Closed days come from `stats_daily` (rebuilt idempotently), today is live. *Cost:* decisions recorded more than 7 days after receipt are not reflected in the override-rate rollup.
 
@@ -22,3 +22,27 @@ A claims intake bot that sounds fluent but invents a date or a status is worse t
 
 ## 14. Assistant memory is scoped, not summarised
 Retrieval is by entity (index lookup), and only the named claim's evidence pack is loaded. Memory is the focus plus a few turns; skills are deterministic so nothing is replayed to a model. This keeps cost flat, avoids leaking other patients' data into an answer, and lets new capabilities ship as one file.
+
+## 15. Prompt injection is contained, not just detected
+Detection by patterns can be evaded, so it is not the defence. The model has no tools and no say over amounts or decisions, its replies are checked against the source, and lines aimed at the software are removed before a prompt is built. A match also keeps the claim from being decided automatically. *Cost:* a genuine letter with such wording needs a person.
+
+## 16. No vector database
+Questions are about one claim of a few dozen pages, and names, dates and amounts must match exactly. Ranking lines by rare words is exact, explainable and needs no extra service. *Cost:* a question in quite different words from the document may get "I don't know".
+
+## Alternatives considered
+
+| Area | Chosen | Alternatives considered | Limit of the choice |
+|---|---|---|---|
+| Who decides | rules engine decides, LLM explains | LLM supervisor choosing the path and amount | a new kind of rule is a rules-file change, not a prompt |
+| OCR | Tesseract self-hosted; Azure on Vercel | a vision model (not built); Azure everywhere | Tesseract is less accurate, hence checksum and re-read; Azure needs an account and has quotas; measured on only two labelled claims |
+| Storage | typed columns plus JSON evidence | all-JSON per claim; fully normalised tables | more columns to maintain; JSON cannot be queried, ranked or counted |
+| Queue | database lease with `SKIP LOCKED` | Kafka or RabbitMQ as the queue | one primary bounds write throughput (thousands of updates a second); polling adds up to 0.4 s |
+| Orchestration | deterministic graph edges | LLM-routed supervisor | cannot reroute on novel inputs; those go to an officer |
+| Page images | JPEG q80, regenerated on demand | keep PNG | 3.4x smaller; an old claim's page costs under a second to re-render |
+| Dashboards | daily rollups plus live today | aggregate the claims table live | override rate misses decisions recorded more than 7 days after receipt |
+| Officer queue index | partial index on undecided claims | full index on status | cannot answer ad-hoc history queries (those use other indexes) |
+| Duplicate detection | three indexed lookups, ordered by arrival | scan all bills; compare by indexing time | same-policy claims run in order, so a burst on one policy is serial |
+| Intake chatbot | state machine with templates | generative chat | rigid wording; unusual messages get a list of what is still needed |
+| Assistant memory | scoped to named entities, bounded turns | summarise the whole history | follow-ups about an unnamed claim need a prior focus |
+| Serverless work | submitting a claim starts a work request, which hands over to the next | background threads | a cut-off run waits for the next visit or the daily check |
+| Files on Vercel | database blobs | S3 bucket | database grows with scans; large files are sent in pieces because of the 4.5 MB request cap |

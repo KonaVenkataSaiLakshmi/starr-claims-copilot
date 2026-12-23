@@ -1,7 +1,6 @@
 """What the model may do, and the switches in the rules file that control it. The pipeline is the real one; the model is a stand-in."""
 import json
 import re
-import shutil
 from datetime import date
 from decimal import Decimal as D
 from pathlib import Path
@@ -120,8 +119,6 @@ def test_only_date():
 # ---------------------------------------------------------------- the whole pipeline
 @pytest.fixture
 def run(tmp_path, monkeypatch):
-    if not shutil.which("tesseract"):
-        pytest.skip("tesseract is not installed")
     import app.graph as graph
     real = graph.analyze_files
 

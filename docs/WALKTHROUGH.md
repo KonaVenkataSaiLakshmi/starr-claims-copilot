@@ -25,7 +25,7 @@ macOS: `brew install tesseract tesseract-lang poppler`. Debian/Ubuntu: `apt inst
    ```bash
    cp .env.example .env
    ```
-   Fill in `SOAP_URL`, `SOAP_USER`, `SOAP_PASSWORD` (from the brief). Optional: `LLM_PROVIDER=anthropic` and `LLM_API_KEY`.
+   Fill in `SOAP_URL`, `SOAP_USER`, `SOAP_PASSWORD` (from the brief). Set `LLM_PROVIDER` (`groq`, `anthropic` or `openai`) and `LLM_API_KEY` for the clause review; without it every claim waits for a person.
    No SOAP details yet? Set `CORE_FALLBACK=assume_eligible` for a demo. **Never use that in production**: it skips the waiting-period check.
 3. **Start**
    ```bash

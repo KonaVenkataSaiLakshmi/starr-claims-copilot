@@ -5,6 +5,8 @@
 - **Claimant chat** shows the status, stay, bill total and decision of filed claims when given the policy number with the patient's name or the claim id, in any order. `CLM031` was read as a bill line of ₹31. An officer who types a name or id there is switched to officer mode.
 - A chat that was deleted or has expired no longer loses the message: it carries on in a new one.
 - **Prompt injection**: text in a document that instructs the software is found, kept away from the AI model, shown to the officer with its page, and logged. The claim is not decided automatically. No false alarm on the 286 pages of the claims pack.
+- **No skipped tests**: both pipeline jobs install the OCR programs and read real sample pages; a skipped test now fails the pipeline.
+- README and ARCHITECTURE rewritten for the current system, with diagrams of ingestion, retrieval and grounding, decisions, prompt injection and evaluation, and new pictures.
 - The claimant chat no longer says documents stay in India on the demonstration site, which runs outside India (`DATA_NOTICE`).
 
 ## Limits closed, and the rollout plan (23 Dec)

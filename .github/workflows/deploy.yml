@@ -31,13 +31,17 @@ jobs:
         options: --health-cmd "pg_isready -U ci" --health-interval 5s --health-timeout 3s --health-retries 20
     env:
       TEST_PG_URL: postgresql://ci:ci@localhost:5432/ci?sslmode=disable
+      NO_SKIPS: "1"                       # every test must run, the ones that scan real pages included
     steps:
       - uses: actions/checkout@v7
         with: {persist-credentials: false}
       - uses: actions/setup-python@v7
         with: {python-version: "3.12", cache: pip, cache-dependency-path: "requirements*.txt"}
+      - name: Install the OCR programs
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq tesseract-ocr tesseract-ocr-eng tesseract-ocr-hin poppler-utils fonts-freefont-ttf
       - run: pip install -q -r requirements-dev.txt
-      - run: python -m pytest -q -rs
+      - name: Run the whole suite on the sample claims
+        run: python -m pytest -q -rfs --durations=5
 
   build:
     runs-on: ubuntu-latest
@@ -63,7 +67,7 @@ jobs:
       - name: Run the whole suite on the sample claims
         run: |
           docker stop app
-          docker run --rm -u 0 --network host -v "$PWD:/repo:ro" -e CLAIMS_PACK=/w/samples \
+          docker run --rm -u 0 --network host -v "$PWD:/repo:ro" -e CLAIMS_PACK=/w/samples -e NO_SKIPS=1 \
             -e TEST_PG_URL='postgresql://ci:ci@localhost:5432/ci?sslmode=disable' starr-claims:ci \
             sh -c 'apt-get update -qq && apt-get install -y -qq fonts-freefont-ttf >/dev/null && cp -r /repo /w && cd /w && pip install -q -r requirements-dev.txt && python -m pytest -q -rfs --durations=5'
 

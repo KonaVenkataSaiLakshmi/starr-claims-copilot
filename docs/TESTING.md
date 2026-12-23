@@ -13,20 +13,23 @@ python evals/stress.py --pack <claims pack>             # degraded / tampered va
 python scripts/bench_db.py --claims 200000 --audit 400000   # DB scale (needs DATABASE_URL, PostgreSQL)
 ```
 
-## Automated tests (116)
+## Automated tests (306)
 
-| File | Tests | What it proves |
-|---|---|---|
-| `test_rules.py` | 10 | room-rent proportional deduction, co-pay, sub-limits, waiting periods, non-payables, rounding |
-| `test_api.py` | 9 | the exact test-hook contract, duplicate/impossible-date/total-mismatch planted frauds end to end |
-| `test_gold.py` | 1 | the real pipeline stays 20/20 on the labelled claims |
-| `test_scale.py` | 24 | leasing (each job once under concurrency), backoff, audit hash chain, duplicate lookups, arrival-order registry, retention |
-| `test_intake.py` | 12 | claimant chat, optional claim id, attachments, no policy nagging, repeated name |
-| `test_assistant_and_report.py` | 19 | officer assistant, name/policy/typo retrieval, prescriptions KB, page search, citations, reports |
-| `test_soap.py` | 11 | SOAP sessions, retries, idempotent submit, reconcile, documented-contract defaults |
-| `test_serverless.py` | 8 | database object store, Azure OCR parsing and retries, polling-driven processing, PDF render without poppler |
-| `test_events.py`, `test_change_request.py`, `test_requirements.py`, `test_schemas.py`, `test_hindi_and_live.py`, `test_production_stack.py` | 22 | event relay, new claim type + co-pay, brief traceability, schemas, printed Hindi, S3/Kafka contracts |
-| `test_no_secrets.py` | 1 | fails if a credential or key-shaped string is committed |
+| File | What it proves |
+|---|---|
+| `test_rules.py`, `test_model_controls.py` | room-rent deduction, co-pay, sub-limits, waiting periods, rounding; what the model may do and when a person is needed |
+| `test_api.py` | the exact test-hook contract; planted duplicate, date and total frauds end to end |
+| `test_gold.py` | the pipeline stays 20/20 on the labelled claims |
+| `test_llm.py`, `test_agents_and_grounding.py` | invented numbers, names, quotes and pages are dropped; "I don't know" instead of a guess; provider errors |
+| `test_injection.py` | instructions in documents and chat are found, removed and never acted on; ordinary wording is left alone; both chats find claims by name, policy number and claim id |
+| `test_assistant_and_report.py`, `test_intake.py` | officer assistant, claimant chat, prescriptions, reports |
+| `test_scale.py` | each job leased once under concurrency, retries, audit chain, duplicate lookups, retention |
+| `test_soap.py` | sessions, retries, sent once only, reconcile |
+| `test_serverless.py`, `test_uploads_and_office.py` | Azure reading, database file store, claims that start by themselves, large and Office files |
+| `test_events.py`, `test_change_request.py`, `test_requirements.py`, `test_schemas.py`, `test_hindi_and_live.py`, `test_production_stack.py` | event relay, rehearsal of a new claim type and co-pay, every line of the brief, printed Hindi, S3 and Kafka |
+| `test_no_secrets.py` | fails if a credential is committed |
+
+The pipeline runs all of them twice on the six public samples, once on Linux and once inside the Docker image. Every page is really read by Tesseract, and a skipped test fails the pipeline (`NO_SKIPS=1`). The 20 labelled claims cannot be published, so `test_gold.py` on the full set is run locally.
 
 ## Gold set (20 labelled claims, local Tesseract, warm OCR cache)
 
@@ -37,8 +40,8 @@ python scripts/bench_db.py --claims 200000 --audit 400000   # DB scale (needs DA
 | Field accuracy (name, dates, diagnosis, total) | 1.00 each |
 | Payable amount | exact on 20 / 20 (max error ₹0) |
 | Fraud flags | precision 1.00, recall 1.00 (2 true positives, 0 false) |
-| Time per claim | mean 4.0 s, p95 5.7 s (OCR 2.6 s mean) |
-| Compute cost per claim | ₹0.012 mean, ₹0.021 max |
+| Time per claim | mean 8.2 s, p95 10.2 s (laptop, two evaluations at once; an earlier run on a quiet machine: 4.0 s) |
+| Compute cost per claim | ₹0.025 mean, ₹0.039 max |
 
 **Read with care:** the bill reader was tuned on these same 20 claims, so this is a regression guard, not a forecast for unseen hospitals.
 
@@ -96,6 +99,10 @@ Put `AZURE_DI_ENDPOINT` and `AZURE_DI_KEY` in `.env`, then:
 docker compose run --rm --no-deps -e OCR_ENGINE=azure -e DATABASE_URL= -e BLOB_BACKEND=local -e SOAP_URL= -e LLM_PROVIDER=none -v <claims pack>:/pack:ro -v "$PWD/evals:/out" api \
   python evals/run_evals.py --pack /pack --fresh --out /out/azure
 ```
+
+## Injection scan on the claims pack
+
+All 286 pages of the 60 claims were read with Tesseract and scanned: no page was flagged. The pack has no planted instructions, so this measures false alarms only; detection is measured by the 16 wordings in `test_injection.py`, a page read end to end by Tesseract, and the same page read by Azure on the live site (claim `NOTE-TEST`): found, and left for a person.
 
 ## What is not measured
 

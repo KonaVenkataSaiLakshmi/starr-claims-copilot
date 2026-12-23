@@ -44,7 +44,7 @@ def claim_summary(sc):
         rxline = "Prescriptions: none received."
     links = "\n".join(f"  • {d['name']}: {d['url']}" for d in docs if d["available"])
     sig = ("Signals: " + "; ".join(f"{x['code']} ({x['detail']})" for x in r["signals"])) if r["signals"] else "Signals: none"
-    last = "\n".join(f"  • {a['action']}" + (f" by {a['actor']}" if a['actor'] not in ('system',) else "") for a in [x for x in r["audit"] if not x["action"].startswith("assistant.")][-5:])
+    last = "\n".join(f"  • {a['action']}" + (f" by {a['actor']}" if a['actor'] not in ('system',) else "") for a in [x for x in r["audit"] if not x["action"].startswith("assistant.") and not x["action"].endswith("_viewed")][-5:])
     txt = "\n".join([head, stay, money, f"Documents: {kinds}", rxline, links and "Originals (each open is audited):\n" + links, sig,
                      f"Reading confidence: {r['confidence']['level']}", "Latest activity:\n" + last]).replace("\n\n", "\n")
     return SkillResult(txt, [{"type": "claim", "claim": sc.claim_id}], ["policy calculation", "fraud signals", "confidence", "audit trail", "receipts"])
