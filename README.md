@@ -1,12 +1,21 @@
+<div align="center">
+
+<img src="static/logo.svg" width="96" alt="Logo">
+
 # Starr Health Claims Copilot
 
-Reads scanned health-insurance claims, works out what is payable under the policy, checks for fraud, and helps claims officers decide. **Code calculates every amount and decision.** A language model reads the policy clauses on every claim as a second reader, and quotes them.
+**Reads scanned health claims, works out what the policy pays, and helps officers decide.**<br>
+Code calculates every amount and decision. A language model is the second reader.
 
 [![Live demo](https://img.shields.io/badge/Live%20demo-0B5FFF?style=for-the-badge&logo=vercel&logoColor=white)](https://starr-claims-copilot-gray.vercel.app) [![Claimant chatbot](https://img.shields.io/badge/Claimant%20chatbot-0A7D4B?style=for-the-badge)](https://starr-claims-copilot-gray.vercel.app/chat) [![API docs](https://img.shields.io/badge/API%20docs-455A64?style=for-the-badge&logo=swagger&logoColor=white)](https://starr-claims-copilot-gray.vercel.app/docs)
 
 [![CI/CD](https://github.com/KonaVenkataSaiLakshmi/starr-claims-copilot/actions/workflows/deploy.yml/badge.svg)](https://github.com/KonaVenkataSaiLakshmi/starr-claims-copilot/actions/workflows/deploy.yml) [![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?style=flat-square&logo=python&logoColor=white)](#tech-stack) [![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=flat-square&logo=fastapi&logoColor=white)](#tech-stack) [![Pydantic v2](https://img.shields.io/badge/Pydantic%20v2-E92063?style=flat-square&logo=pydantic&logoColor=white)](#tech-stack) [![LangGraph](https://img.shields.io/badge/LangGraph-1C3C3C?style=flat-square&logo=langgraph&logoColor=white)](#tech-stack) [![LLM Groq gpt-oss-120b](https://img.shields.io/badge/LLM-Groq%20gpt--oss--120b-F55036?style=flat-square)](#tech-stack) [![OCR Azure Document Intelligence](https://img.shields.io/badge/OCR-Azure%20Document%20Intelligence-0078D4?style=flat-square)](#tech-stack) [![OCR Tesseract](https://img.shields.io/badge/OCR-Tesseract-5A5A5A?style=flat-square)](#tech-stack) [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?style=flat-square&logo=postgresql&logoColor=white)](#tech-stack) [![Core SOAP](https://img.shields.io/badge/Core-SOAP-6D4C41?style=flat-square)](#tech-stack) [![Docker](https://img.shields.io/badge/Docker-2496ED?style=flat-square&logo=docker&logoColor=white)](#tech-stack) [![Vercel](https://img.shields.io/badge/Vercel-000000?style=flat-square&logo=vercel&logoColor=white)](#tech-stack) [![GitHub Actions](https://img.shields.io/badge/GitHub%20Actions-2088FF?style=flat-square&logo=githubactions&logoColor=white)](#tech-stack)
 
-**Live demo:** https://starr-claims-copilot-gray.vercel.app (sample documents only)
+**https://starr-claims-copilot-gray.vercel.app** · sample documents only
+
+</div>
+
+[Architecture](#high-level-architecture) · [Results](#results) · [Product tour](#product-tour) · [Tech stack](#tech-stack) · [How it works](#how-it-works) · [Run it](#install-build-run) · [Configuration](#configuration-and-secrets) · [API](#api-and-test-hook) · [Tests](#tests-and-results) · [Walkthrough questions](#walkthrough-questions) · [Limits](#known-limits) · [Docs](#documentation)
 
 ## High-level architecture
 
@@ -45,9 +54,7 @@ flowchart LR
 
 Full design: [ARCHITECTURE.md](ARCHITECTURE.md)
 
-## At a glance
-
-![One claim, step by step](docs/images/anim-agents.gif)
+## Results
 
 | | |
 |---|---|
@@ -56,10 +63,71 @@ Full design: [ARCHITECTURE.md](ARCHITECTURE.md)
 | **Robustness** (23 blurred, rotated or tampered copies) | 23 of 23 |
 | **Scale** | 395 claims an hour with one worker; about 230 are needed for 40,000 a month in office hours |
 | **Cost** | ₹0.025 of computing per claim, without the language model |
-| **Tests** | 364, on SQLite and PostgreSQL, none skipped |
+| **Tests** | 365, on SQLite and PostgreSQL, none skipped |
 | **Runs on** | Docker Compose, a single container, or Vercel |
 
-**Contents:** [Architecture](#high-level-architecture) · [Tech stack](#tech-stack) · [How it works](#how-it-works) · [Screens](#screens) · [Install, build, run](#install-build-run) · [Configuration](#configuration-and-secrets) · [API and test hook](#api-and-test-hook) · [Tests and results](#tests-and-results) · [Walkthrough questions](#walkthrough-questions) · [Choices](#choices-and-their-limits) · [Known limits](#known-limits) · [Documentation](#documentation)
+## Product tour
+
+<details open><summary><b>Upload a claim</b>: from scans to a checked recommendation</summary>
+
+![Upload](docs/images/anim-upload.gif)
+
+</details>
+
+<details open><summary><b>Officer chatbot</b>: any question about a claim</summary>
+
+![Officer chatbot](docs/images/anim-officer.gif)
+
+| Officers can ask | Answered from |
+|---|---|
+| "Why is this rejected?", "Can this be paid?" | the recorded decision, its reason and clause |
+| "What is the bill gap?", "Why was the room rent reduced?" | the calculation, line by line |
+| "What if the room was 4000 per day?" | the rules engine, run again |
+| "Any fraud signals?", "Show the prescriptions", "Audit trail" | the claim record |
+| "What does the policy say about waiting periods?" | the policy wording |
+| Anything else, in any words | the language model, from the pages, record and policy; checked before it is shown |
+
+</details>
+
+<details><summary><b>Claimant chatbot</b>: the status only, and a support ticket for anything more</summary>
+
+![Claimant chatbot](docs/images/anim-claimant.gif)
+
+- The policy number with the patient's name or the claim id shows **only the status**. Each reply is a Pydantic model that refuses any extra field. No language model is used.
+- **Raise a support ticket** sends the claim id and what the claimant expects to the **Support** tab. The answer appears when the claimant next checks the claim.
+- New claims can be filed here with photos, PDFs or Word files.
+- **Future release:** restrict the claimant chatbot to specified users with a login, so each person sees only their own claims.
+
+</details>
+
+<details><summary><b>One claim</b>: amounts, source page, clause review, questions, audit</summary>
+
+![One claim](docs/images/anim-claim.gif)
+
+| Calculation | Source of a value |
+|---|---|
+| ![Calculation](docs/images/claim-calculation.png) | ![Source](docs/images/source-highlight.png) |
+
+![Clause review](docs/images/clause-review.png)
+
+</details>
+
+<details><summary><b>Agents at work</b>: what each step passes to the next</summary>
+
+![Agents](docs/images/anim-agents.gif)
+
+</details>
+
+<details><summary><b>All screens</b></summary>
+
+| | |
+|---|---|
+| **Control tower** ![Control tower](docs/images/control-tower.png) | **Queue** ![Queue](docs/images/queue.png) |
+| **Support** ![Support](docs/images/support.png) | **Analytics** ![Analytics](docs/images/analytics.png) |
+| **Evaluation** ![Evaluation](docs/images/evaluation.png) | **Rejections and confusion matrix** ![Matrix](docs/images/evaluation-matrix.png) |
+| **Turnaround** ![Turnaround](docs/images/turnaround.png) | **Rollout** ![Rollout](docs/images/rollout.png) |
+
+</details>
 
 ## Tech stack
 
@@ -134,62 +202,6 @@ Duplicate bills across claims, impossible dates, a total that does not match its
 
 </details>
 
-## Screens
-
-<details open><summary><b>Upload a claim and watch it being read</b></summary>
-
-![Upload](docs/images/anim-upload.gif)
-
-</details>
-
-<details open><summary><b>Officer chatbot</b>: ask by patient name, claim id or policy number</summary>
-
-![Officer chatbot](docs/images/anim-officer-assistant.gif)
-
-| Officers can ask | Answered from |
-|---|---|
-| "Why is this rejected?", "Who approved it?", "Can this be paid?" | the recorded decision, its reason and clause |
-| "What is the bill gap?", "Why was the room rent reduced?" | the calculation, line by line |
-| "What if the room was 4000 per day?" | the rules engine, run again |
-| "Any fraud signals?", "Show the prescriptions", "Show the receipts", "Audit trail" | the claim record |
-| "What does the policy say about waiting periods?" | the policy wording |
-| Anything else about the claim, in any words | the language model, from the pages, the record and the policy; checked before it is shown |
-
-</details>
-
-<details><summary><b>One claim</b>: calculation, source page, clause review, signals, audit</summary>
-
-![Claim tour](docs/images/anim-claim.gif)
-
-| Calculation | Field and its place on the page |
-|---|---|
-| ![Calculation](docs/images/claim-calculation.png) | ![Source](docs/images/source-highlight.png) |
-
-![Clause review](docs/images/clause-review.png)
-
-</details>
-
-<details open><summary><b>Claimant chatbot</b>: the status of a claim, and a support ticket for anything more</summary>
-
-![Claimant chatbot](docs/images/anim-claimant-chat.gif)
-
-- A claimant gives the policy number with the patient's name or the claim id, and sees **only the status**. Every reply is a Pydantic model that refuses any extra field. No language model is used here.
-- **Raise a support ticket** asks what the claimant expects and sends it with the claim id to the **Support** tab. The support team's answer appears when the claimant next checks the claim.
-- New claims can be filed here too, with photos, PDFs or Word files.
-- **Future release:** restrict the claimant chatbot to specified users with a login, so that each person sees only their own claims.
-
-</details>
-
-<details><summary><b>Control tower, queue, analytics, turnaround, evaluation, rollout</b></summary>
-
-| | |
-|---|---|
-| Control tower ![Control tower](docs/images/control-tower.png) | Queue ![Queue](docs/images/queue.png) |
-| Analytics ![Analytics](docs/images/analytics.png) | Turnaround ![Turnaround](docs/images/turnaround.png) |
-| Evaluation ![Evaluation](docs/images/evaluation.png) | Rollout plan ![Rollout](docs/images/rollout.png) |
-
-</details>
-
 ## Install, build, run
 
 **Docker** (PostgreSQL, MinIO, workers and a practice core included):
@@ -232,7 +244,7 @@ Secrets come only from the environment: `.env` locally (never committed), GitHub
 | `OCR_ENGINE`, `AZURE_DI_ENDPOINT`, `AZURE_DI_KEY`, `AZURE_DI_TPS` | reading; Azure is required on Vercel. The last is the calls a second your tier allows (free: 1) |
 | `ENABLE_EVAL_API` | the automated test hook |
 | `OFFICER_TOKEN` | protects officer endpoints; set it for anything but a demonstration |
-| `DATA_NOTICE` | what the claimant chat says about where documents are kept |
+| `DATA_NOTICE` | what the claimant chatbot says about where documents are kept |
 
 All of them: [docs/SECRETS.md](docs/SECRETS.md) and [.env.example](.env.example).
 
@@ -264,8 +276,9 @@ Downloads are http(s) only, size-limited, retried, and blocked from private addr
 | `POST /api/claims/{id}/decision` | approve or override (officer name and written reason, logged, pushed to core) |
 | `POST /api/claims/{id}/hold` | legal hold: exempts the originals from the retention purge |
 | `POST /api/claims/{id}/retry`, `/push`, `POST /api/core/reconcile` | retry a failed claim; push to core; settle uncertain pushes |
-| `POST /api/assistant` | officer assistant (patient name, claim id or policy number) |
-| `POST /api/intake/...` | claimant chat |
+| `POST /api/assistant` | officer chatbot (patient name, claim id or policy number) |
+| `POST /api/intake/...` | claimant chatbot |
+| `GET /api/tickets`, `POST /api/tickets/{id}/close` | support tickets: list; answer and close |
 | `GET /api/metrics`, `/api/analytics`, `/api/live`, `/api/evals`, `/api/audit/verify`, `/health` | turnaround, statistics, control tower, eval reports, audit integrity, status |
 
 </details>
