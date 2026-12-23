@@ -9,7 +9,6 @@
       "excludeFiles": "{tests/**,samples/**,evals/**,scripts/**,docs/images/**,data/**,node_modules/**,**/__pycache__/**,.git/**}"
     }
   },
-  "rewrites": [{ "source": "/(.*)", "destination": "/api/index" }],
   "headers": [
     {
       "source": "/(.*)",

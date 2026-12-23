@@ -221,3 +221,9 @@ def test_azure_reread_crops_enlarges_and_filters_digits(tmp_path):
     finally:
         ocr.ENGINE.update(name="tesseract")
     assert outs == ["85,400", "85,400"] and len(seen) == 2 and seen[1][0] > seen[0][0] and min(seen[0]) >= 60
+
+
+def test_vercel_config_has_no_catch_all_rewrite():
+    """Vercel hands the app the rewritten path, so a rewrite to /api/index turns every page into a 404."""
+    cfg = json.loads((Path(__file__).resolve().parents[1] / "vercel.json").read_text())
+    assert not cfg.get("rewrites") and not cfg.get("routes")

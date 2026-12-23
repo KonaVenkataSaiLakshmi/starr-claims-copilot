@@ -1,5 +1,8 @@
 # Changelog
 
+## Live site returned 404 for every page (23 Dec)
+- Removed the catch-all rewrite from `vercel.json`: Vercel now passes the rewritten path to FastAPI, and already sends every request to the app without it. Test added.
+
 ## Sample claims for the pipeline (23 Dec)
 - `samples/`: six fictional claims, so the tests that read claims now run on GitHub inside the Docker image. They are not uploaded to Vercel.
 
