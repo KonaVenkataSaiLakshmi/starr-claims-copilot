@@ -70,6 +70,11 @@ class Reply(BaseModel):
     data: dict | None = None
 
 
+def _names_a_number(text: str) -> bool:
+    """"what's 650?" is a question about the claim. Claim ids and policy numbers (CLM001, HID-12, STH2400074, WEB-20261223-8A78B3) are not amounts."""
+    return bool(re.search(r"(?<![\w-])(?:₹|rs\.?|inr)?\s*\d[\d,]*(?:\.\d+)?(?![\w-])", re.sub(r"\b[A-Za-z]{2,}[\s-]?\d[\w-]*", " ", re.sub(r"(?i)\b(rs|inr)\.?\s*(?=\d)", "₹", text)), re.I))
+
+
 def _strong_names(text: str) -> list[str]:
     """Names the user clearly meant: a possessive ("naveen's"), a name after for/of/about/patient, or a message that is just a name."""
     out = []
@@ -309,7 +314,7 @@ class Assistant:
         if note and not focus:
             return self._finish(m, text, note, None, [], ["help"], {"claims": [], "sections": []}, officer, m.focus)
         if s is None and focus:                                          # just a name or id: the case file. A real question: the documents
-            s = sk.REGISTRY["ask_documents" if self._asks_more(text, focus) else "claim_summary"]
+            s = sk.REGISTRY["ask_documents" if self._asks_more(text, focus) or _names_a_number(text) else "claim_summary"]
         if s is None:
             return self._finish(m, text, "I don't know what you want to see. Which patient or claim is it about? Give a name, a claim id or a policy number, or type “help”.", None, [], ["help"], {"claims": [], "sections": []}, officer, focus)
         if s.scope == "claim" and not focus:
