@@ -4,7 +4,7 @@ How the claims copilot works today, with the reasons. Setup and screens are in t
 
 **The brief in one line:** 40,000 claims a month, 10 to 40 scanned pages each, a 4-day turnaround, a legacy SOAP core, data that must stay in India, and scope that changes mid-week.
 
-[1 Principles](#1-principles) · [2 System](#2-system) · [3 Where it runs](#3-where-it-runs) · [4 Life of a claim](#4-life-of-a-claim) · [5 Ingestion](#5-ingestion) · [6 Retrieval and grounding](#6-retrieval-and-grounding) · [7 Decisions](#7-decisions) · [8 Prompt injection](#8-prompt-injection) · [9 Fraud signals](#9-fraud-signals) · [10 Evaluation](#10-evaluation) · [11 Chats](#11-chats) · [12 Data](#12-data-model-and-storage) · [13 Queue](#13-queue-and-concurrency) · [14 Core](#14-soap-core) · [15 Speed and scale](#15-speed-and-scale) · [16 Security and residency](#16-security-and-residency) · [17 Failures](#17-when-something-fails) · [18 Modules](#18-modules)
+[1 Principles](#1-principles) · [2 System](#2-system) · [3 Where it runs](#3-where-it-runs) · [4 Life of a claim](#4-life-of-a-claim) · [5 Ingestion](#5-ingestion) · [6 Retrieval and grounding](#6-retrieval-and-grounding) · [7 Decisions](#7-decisions) · [8 Prompt injection](#8-prompt-injection) · [9 Fraud signals](#9-fraud-signals) · [10 Evaluation](#10-evaluation) · [11 Chats](#11-chats) · [12 Data](#12-data-model-and-storage) · [13 Queue](#13-queue-and-concurrency) · [14 Core](#14-soap-core) · [15 Speed and scale](#15-speed-and-scale) · [16 Security and residency](#16-security-and-residency) · [17 Failures](#17-when-something-fails) · [18 Modules](#18-modules) · [19 Trade-offs](#19-trade-offs)
 
 ## 1. Principles
 
@@ -499,3 +499,17 @@ Sizing for the brief: about 1,330 claims and 33,000 pages a day, roughly 55 clai
 | `agents.py` | the "agents at work" view, built from the claim's record |
 | `office.py` | Word, Excel and text files to PDF without LibreOffice |
 | `main.py`, `static/`, `api/index.py` | API, workbench, Vercel entry point |
+
+## 19. Trade-offs
+
+| Choice | Instead of | What we gain | What it costs |
+|---|---|---|---|
+| Rules engine decides, the model reviews | a model deciding path and amount | the same claim always gives the same amount, with a clause for each cut | a new kind of rule is a change to the rules file |
+| Doubt goes to a person | deciding every claim automatically | fewer wrong payments | more officer work on poor scans |
+| Queue in PostgreSQL | Kafka or RabbitMQ | one service to run; claim and queue change together | one primary limits write speed |
+| Exact lookup and word ranking | vector database | names, dates and amounts match exactly | weak on questions worded very differently from the page; the model covers those |
+| Tesseract on own servers, Azure on Vercel | one reader everywhere | documents can stay in India; the demo runs without servers | two readers to test; the free Azure tier reads one page a second |
+| Claim waits when the model is unavailable | deciding without the review | no clause review is skipped | slower when the free limit is reached |
+| Hosted demo outside India | hosting in India from the start | a free public link | sample documents only; real claims need hosting in India |
+
+More, with alternatives: [docs/DECISIONS.md](docs/DECISIONS.md)

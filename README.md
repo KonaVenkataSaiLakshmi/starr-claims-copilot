@@ -15,7 +15,7 @@ Code calculates every amount and decision. A language model is the second reader
 
 </div>
 
-[Architecture](#high-level-architecture) · [Results](#results) · [Product tour](#product-tour) · [Tech stack](#tech-stack) · [How it works](#how-it-works) · [Run it](#install-build-run) · [Configuration](#configuration-and-secrets) · [API](#api-and-test-hook) · [Tests](#tests-and-results) · [Walkthrough questions](#walkthrough-questions) · [Limits](#known-limits) · [Docs](#documentation)
+[Architecture](#high-level-architecture) · [Results](#results) · [Feature status](#feature-status) · [Product tour](#product-tour) · [Tech stack](#tech-stack) · [How it works](#how-it-works) · [Run it](#install-build-run) · [Test logins](#test-logins) · [Configuration](#configuration-and-secrets) · [API](#api-and-test-hook) · [Tests](#tests-and-results) · [Walkthrough questions](#walkthrough-questions) · [Limits](#known-limits) · [AI usage](#ai-usage-log) · [Docs](#documentation)
 
 ## High-level architecture
 
@@ -65,6 +65,23 @@ Full design: [ARCHITECTURE.md](ARCHITECTURE.md)
 | **Cost** | ₹0.025 of computing per claim, without the language model |
 | **Tests** | 365, on SQLite and PostgreSQL, none skipped |
 | **Runs on** | Docker Compose, a single container, or Vercel |
+
+## Feature status
+
+| | Feature | Status |
+|---|---|---|
+| M1 | Discovery, architecture, rollout | Done: [rollout plan](docs/ROLLOUT.md) and the Rollout tab |
+| M2 | Reading: upload, page types, extraction, retries, progress | Done for printed English; an unusual page layout goes to an officer |
+| M3 | Rules, clause review with citations, a reason on every line | Done |
+| M4 | Duplicate bills, impossible dates, wrong totals, name or age mismatch | Done |
+| M5 | Officer workbench: queue, source pages, override with reason, turnaround | Done |
+| M6 | SOAP core: sessions, retries, no double payment, reconciling | Done with the sandbox core |
+| M7 | Change request: new claim type and co-pay rule | **Not applied yet.** The rules file, tests and steps are ready and rehearsed |
+| G1, G2 | Repeatable evaluations; audit trail | Done |
+| Bonus | Officer chatbot on one claim; Docker Compose | Done |
+| Bonus | Hindi | Partial: printed is read and always checked by a person; handwritten is not supported |
+
+Evidence for each line: [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md)
 
 ## Product tour
 
@@ -230,6 +247,18 @@ A push to `main` runs the tests, deploys, checks `/health` and tags a release. F
 
 Then open **New claim**, enter a policy number and add the files of one claim from `samples/claims`. Choose who you are in the **Officer** list before deciding. Step by step: [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md).
 
+## Test logins
+
+The live demo needs no user name or password.
+
+| To act as | Do this |
+|---|---|
+| Officer | open the [workbench](https://starr-claims-copilot-gray.vercel.app) and pick **Pilot officer 1** to **5** at the top right. The name is recorded with every decision |
+| Claimant | open the [claimant chatbot](https://starr-claims-copilot-gray.vercel.app/chat) and give a sample claim id, such as `CLM035` |
+| Automated test | call [the test hook](#api-and-test-hook); it needs no key |
+
+For the policy core, use the sandbox login from the brief in `SOAP_USER` and `SOAP_PASSWORD`. It is not kept in this repository.
+
 ## Configuration and secrets
 
 Secrets come only from the environment: `.env` locally (never committed), GitHub and Vercel secrets online. A test fails the build if one is committed.
@@ -383,6 +412,17 @@ All decisions: [docs/DECISIONS.md](docs/DECISIONS.md).
 - **Hindi.** Printed Hindi is read and always checked by a person. Handwritten Hindi is not supported.
 - **Injection detection** knows English patterns only. The other protections do not depend on it.
 - **Files on Vercel** are limited to 25 MB each. `.doc`, `.xls`, `.odt` and `.rtf` need the Docker install, or a PDF.
+
+## AI usage log
+
+| Where | Tool | Used for | How it was checked |
+|---|---|---|---|
+| First version, 22 December | Claude | first code, tests and documents | the 20 labelled claims |
+| Development, from 23 December | Claude Code (Claude Opus 5.6) | code, tests, deployment, debugging, documents, screen recordings. These commits carry a `Co-Authored-By: Claude` line | tests on every push; labelled claims; checks on the live site |
+| Inside the product | Groq `gpt-oss-120b` | clause review and open officer questions | quotes, numbers and names must be found in the source; it cannot change an amount |
+| Inside the product | Azure Document Intelligence, Tesseract | reading scanned pages | totals are compared with the bill lines; doubtful pages go to an officer |
+
+The author set the requirements, chose the services, tested the screens and directed the corrections.
 
 ## Documentation
 
