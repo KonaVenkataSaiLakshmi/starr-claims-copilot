@@ -19,5 +19,6 @@ samples
 evals/*.py
 scripts
 docs/images
+docs/media
 docker-compose*.yml
 Dockerfile

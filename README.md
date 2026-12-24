@@ -85,6 +85,8 @@ Evidence for each line: [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md)
 
 ## Product tour
 
+**Video, 2 min 19 s:** [the whole system in one film](docs/media/linkedin-demo.mp4) · [chapters and post text](docs/LINKEDIN.md)
+
 <details open><summary><b>Upload a claim</b>: from scans to a checked recommendation</summary>
 
 ![Upload](docs/images/anim-upload.gif)
@@ -449,4 +451,5 @@ The author set the requirements, chose the services, tested the screens and dire
 | [docs/CHANGE_REQUESTS.md](docs/CHANGE_REQUESTS.md) | how a mid-week rule change is made |
 | [docs/VERCEL.md](docs/VERCEL.md), [docs/OPERATIONS.md](docs/OPERATIONS.md), [docs/SECRETS.md](docs/SECRETS.md) | running it |
 | [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md) | setup step by step, and the walkthrough questions with answers |
+| [docs/LINKEDIN.md](docs/LINKEDIN.md) | demo video and LinkedIn post |
 | [CHANGELOG.md](CHANGELOG.md) | what changed and when |
