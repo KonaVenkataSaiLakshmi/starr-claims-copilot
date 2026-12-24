@@ -29,7 +29,7 @@ Only the published sample claims appear. The screens are stills from the live si
 
 > 40,000 health claims a month. 10 to 40 scanned pages each. A 4-day turnaround.
 >
-> That was the brief for the final round of our Healthcare FDE hackathon. This is what we built: a claims copilot that reads the scans, works out what the policy pays, and helps officers decide.
+> That was the brief for the final round of the Healthcare FDE hackathon. This is what I built, on my own: a claims copilot that reads the scans, works out what the policy pays, and helps officers decide.
 >
 > The main choice: code decides the money, not the AI model.
 >
@@ -40,9 +40,9 @@ Only the published sample claims appear. The screens are stills from the live si
 > 🔀 Routing: clean claims are decided automatically, any doubt goes to an officer
 > ⚙️ Async: a PostgreSQL queue with leases and retries, no Kafka or Redis needed
 >
-> We paid for this ourselves, so cost was part of the design. There is one short model call per claim, common questions use no model, and the demo runs on free tiers. That comes to about ₹0.07 per claim for computing and model tokens, not counting OCR.
+> I paid for this myself, so cost was part of the design. There is one short model call per claim, common questions use no model, and the demo runs on free tiers. That comes to about ₹0.07 per claim for computing and model tokens, not counting OCR.
 >
-> Results: 20 of 20 labelled claims right to the rupee, 14 of 14 rejection cases, 23 of 23 damaged or tampered copies. We also used the 20 claims for tuning, so new hospitals still need their own test.
+> Results: 20 of 20 labelled claims right to the rupee, 14 of 14 rejection cases, 23 of 23 damaged or tampered copies. I also used the 20 claims for tuning, so new hospitals still need their own test.
 >
 > Stack: Python, FastAPI, LangGraph, Neon PostgreSQL, Azure Document Intelligence, Groq, Vercel, GitHub Actions.
 >
