@@ -85,7 +85,7 @@ Evidence for each line: [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md)
 
 ## Product tour
 
-**Video, 2 min 19 s:** [the whole system in one film](docs/media/linkedin-demo.mp4) · [chapters and post text](docs/LINKEDIN.md)
+**Video, 2 min 30 s:** [the whole system in one film](docs/media/linkedin-demo.mp4) · [chapters and post text](docs/LINKEDIN.md)
 
 <details open><summary><b>Upload a claim</b>: from scans to a checked recommendation</summary>
 
