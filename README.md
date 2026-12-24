@@ -63,7 +63,7 @@ Full design: [ARCHITECTURE.md](ARCHITECTURE.md)
 | **Robustness** (23 blurred, rotated or tampered copies) | 23 of 23 |
 | **Scale** | 395 claims an hour with one worker; about 230 are needed for 40,000 a month in office hours |
 | **Cost** | ₹0.025 of computing per claim, without the language model |
-| **Tests** | 417, on SQLite and PostgreSQL, none skipped |
+| **Tests** | 429, on SQLite and PostgreSQL, none skipped |
 | **Runs on** | Docker Compose, a single container, or Vercel |
 
 ## Feature status

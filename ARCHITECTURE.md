@@ -271,6 +271,8 @@ The amount and the recommendation stay what the rules engine calculated; the tes
 
 A disagreement is read again before it is raised, and each signal links to its page. **Any signal gives `query`:** policy clause 7.4 says such claims "will be investigated and may be denied", so an officer decides and a duplicate is not rejected by the machine. The calculated payable is kept for the officer.
 
+**The policy number** on the bill and the ID card is compared with the one the claim was filed under (`fraud.other_policy`). A difference that remains after a second reading also gives `query`, because the cover used may be the wrong one. It is a missing fact, not a fifth signal.
+
 Order matters: a claim waits while an earlier claim on the same policy is being read, so two copies sent together cannot miss each other.
 
 ## 10. Evaluation

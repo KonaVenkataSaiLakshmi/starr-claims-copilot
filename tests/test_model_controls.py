@@ -124,7 +124,7 @@ def run(tmp_path, monkeypatch):
     import app.graph as graph
     real = graph.analyze_files
 
-    def go(name, llm, blank=None, controls=None, start=None, keep=None):
+    def go(name, llm, blank=None, controls=None, start=None, keep=None, policy="STH2400222"):
         if start:                                                       # the policy core answered, as on the live site
             monkeypatch.setattr("app.pipeline.resolve_member", lambda *a: Member(plan="smart", sum_insured=D(500000), dob=date(1980, 1, 1), first_policy_start=start, source="soap"))
         rules = tmp_path / name / "rules"
@@ -147,7 +147,7 @@ def run(tmp_path, monkeypatch):
         files = [str(p) for p in sorted((ROOT / "samples/claims/CLM004").iterdir()) if p.suffix.lower() in (".pdf", ".jpg", ".jpeg", ".png")]
         if keep is not None:
             keep.append(ctx)
-        ctx.repo.enqueue("C", "STH0000000", files, "new")
+        ctx.repo.enqueue("C", policy, files, "new")
         process_claim(ctx, "C")
         row = ctx.repo.get_claim("C")
         return json.loads(row["result"]) | {"final": row["final_decision"], "by": row["officer"], "audit": [a["action"] for a in ctx.repo.audit_for("C")]}
@@ -163,7 +163,7 @@ def test_the_model_reviews_an_approved_claim_and_can_only_slow_it_down(run):
     a = run("agree", agree)
     assert (base["decision"], a["decision"], a["payable_amount"]) == ("approve", "approve", base["payable_amount"])
     assert a["clause_review"]["status"] == "done" and a["clause_review"]["notes"] == [] and a["lane"] == "fast_track"
-    assert len(agree.sent) == 1 and not re.search(re.escape(a["fields"]["patient_name"]), agree.sent[0], re.I) and "STH0000000" not in agree.sent[0]
+    assert len(agree.sent) == 1 and not re.search(re.escape(a["fields"]["patient_name"]), agree.sent[0], re.I) and "STH2400222" not in agree.sent[0]
     assert a["final"] is None and "core" in a["person_needed"][0]                                    # demo ID-card data: a person decides
     d = run("differ", Stand([clause("5.2", True, "outside India are excluded")]))
     assert (d["decision"], d["payable_amount"], d["lane"]) == ("approve", base["payable_amount"], "standard") and "5.2" in d["clause_review"]["notes"][0]

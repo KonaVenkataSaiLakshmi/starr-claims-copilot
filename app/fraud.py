@@ -240,6 +240,27 @@ def _core_flags(ca: ClaimAnalysis, member: Member) -> list[Flag]:
     return flags
 
 
+_POLICY_NO = re.compile(r"[A-Z]{3}(\d{7})")
+
+
+def other_policy(ca: ClaimAnalysis, filed: str) -> dict | None:
+    """The first bill or ID card that prints a policy number other than the one the claim was filed under: {number, page, type}.
+    Not one of the four signals: it means the cover used may be the wrong one, so the claim becomes a query. A number that is not
+    printed clearly says nothing. A difference is read again first, and one odd digit is a misreading when another page agrees."""
+    tail = re.search(r"\d{7}$", re.sub(r"[^A-Za-z0-9]", "", filed or ""))
+    want, agreed, found = tail.group(0) if tail else "", False, []
+    for p in ca.pages:
+        f = p.fields.get("policy_number") if p.doc_type in ("bill", "id") else None
+        m = _POLICY_NO.fullmatch(str(f.value)) if f else None
+        if not m:
+            continue
+        if m[1] == want or (want and f.ev and any(want in re.sub(r"[^A-Za-z0-9]", "", t) for t in reread_bbox(ca.ocr_pages[p.index], f.ev.bbox))):
+            agreed = True
+        else:
+            found.append((sum(a != b for a, b in zip(m[1], want)) if want else 7, {"number": str(f.value), "page": p.index + 1, "type": p.doc_type}))
+    return next((hit for odd, hit in found if odd > 1 or not agreed), None)
+
+
 def run_checks(ca: ClaimAnalysis, member: Member, others: list[dict]) -> list[Flag]:
     flags: list[Flag] = []
     flags += _core_flags(ca, member)

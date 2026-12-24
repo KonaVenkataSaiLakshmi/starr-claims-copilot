@@ -255,7 +255,12 @@ def build_claim_graph(ctx):
                          printed_age=age_f.value if age_f else None, member=s["member"], policies=ctx.policies, cfg=cfg,
                          eyes=_eyes(f"{dx or ''} {proc or ''}"), network=_network(s["row"]))
         billed = ca.fields["total_billed"]["value"] or Decimal(0)
+        filed, other = s["row"]["policy_number"], fraud_mod.other_policy(ca, s["row"]["policy_number"])
+        if other:
+            adj.missing_facts.append("policy_match")
         decision, reason = decide(adj, [f.code for f in s["flags"]], cfg, billed)
+        if other:
+            reason = f"Filed under policy {filed}, but page {other['page']} ({other['type']}) shows {other['number']}" + (f"; {reason}" if s["flags"] else "")
         return {"cfg": cfg, "bill_items": items, "adj": adj, "decision": decision, "reason": reason,
                 "timings": {**s["timings"], "adjudicate_s": round(time.perf_counter() - t, 3)}}
 

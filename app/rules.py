@@ -398,7 +398,7 @@ def decide(adj: Adjudication, fraud_flags: list[str], cfg: dict, billed_total: D
     if fraud_flags:
         reasons.append("Document checks failed: " + ", ".join(sorted(fraud_flags)) + " (clause 7.4)")
         return "query", "; ".join(reasons)
-    if adj.missing_facts and not adj.reject_reason:
+    if adj.missing_facts and (not adj.reject_reason or "policy_match" in adj.missing_facts):      # the wrong policy cannot reject a claim either
         return "query", "Cannot verify required facts: " + ", ".join(sorted(set(adj.missing_facts)))
     if adj.reject_reason:
         return "reject", f"{adj.reject_reason} (clause {adj.reject_clause})"

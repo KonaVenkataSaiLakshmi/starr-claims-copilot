@@ -9,6 +9,7 @@ FACTS = {
     "age": "I do not know the patient's age, and the co-pay depends on it. Can you provide the date of birth?",
     "admission_date": "I could not read the admission date, so the waiting period is unchecked. Can you upload a clearer discharge summary?",
     "network_hospital": "I do not know whether this is a network hospital, and the co-pay depends on it. Can you check?",
+    "policy_match": "The documents show a different policy number from the one this claim was filed under. Which is right? If the filed one is wrong, file the claim again.",
     "diagnosis": "I could not read the diagnosis, so waiting periods and sub-limits are unchecked. Can you upload a clearer discharge summary?",
 }
 FLAGS = {

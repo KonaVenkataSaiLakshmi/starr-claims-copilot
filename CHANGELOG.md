@@ -1,5 +1,9 @@
 # Changelog
 
+## Policy number checked against the documents (24 Dec)
+- **A claim filed under one policy with another policy's papers was calculated on the wrong cover.** The policy number on the bill and the ID card is now compared with the one the claim was filed under. A difference is read a second time, and if it stays the claim is a query for an officer: it is neither approved nor rejected. The reason names both numbers and the page.
+- It is a missing fact, not a fifth fraud signal, so the test hook's reply keeps its exact form. A number that is not printed clearly raises nothing. No false alarm on the 60 claims of the pack.
+
 ## Test hook, claimant page, previews (24 Dec)
 - **"What's 650?"** and other bare amounts are explained from the calculation: what the amount is, the bill lines behind it and the clause. The AI model now also sees the total not payable.
 - The Copilot says correctly whether the AI model or a word search looked for an answer that was not found.
