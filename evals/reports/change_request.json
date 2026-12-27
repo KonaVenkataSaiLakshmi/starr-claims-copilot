@@ -1,0 +1,810 @@
+{
+ "before": {
+  "rules": "v2026.1 for every date",
+  "cases": 14,
+  "passed": 5,
+  "decisions_right": 10,
+  "amounts_right": 5,
+  "amounts_compared": 13,
+  "mean_error_inr": 5576.92
+ },
+ "after": {
+  "rules": "by admission date",
+  "cases": 14,
+  "passed": 14,
+  "decisions_right": 14,
+  "amounts_right": 13,
+  "amounts_compared": 13,
+  "mean_error_inr": 0.0
+ },
+ "books": {
+  "cases": 6,
+  "passed": 6,
+  "decisions_right": 6,
+  "amounts_right": 3,
+  "amounts_compared": 3,
+  "mean_error_inr": 0.0
+ },
+ "results": [
+  {
+   "id": "CR-01",
+   "about": "Last day of the old rules: day care, outside the network, senior",
+   "group": "change request",
+   "expected": {
+    "decision": "partial",
+    "payable": 16000,
+    "claim_type": "daycare",
+    "rules_version": "v2026.1"
+   },
+   "got": {
+    "decision": "partial",
+    "payable": 16000,
+    "claim_type": "daycare",
+    "rules_version": "v2026.1",
+    "missing": [],
+    "flags": []
+   },
+   "ok": true,
+   "wrong": [],
+   "reason": "1 non-payable line(s) removed, INR 500.00; proportionate deduction ratio 0.500000; co-pay 20% applied after all other deductions"
+  },
+  {
+   "id": "CR-02",
+   "about": "The same claim one day later",
+   "group": "change request",
+   "expected": {
+    "decision": "partial",
+    "payable": 24500,
+    "claim_type": "daycare",
+    "rules_version": "v2027.1"
+   },
+   "got": {
+    "decision": "partial",
+    "payable": 24500,
+    "claim_type": "daycare",
+    "rules_version": "v2027.1",
+    "missing": [],
+    "flags": []
+   },
+   "ok": true,
+   "wrong": [],
+   "reason": "1 non-payable line(s) removed, INR 500.00; day care claim (the discharge summary says \"day care\"): the room rent limit and proportionate deduction do not apply; co-pay 30% (20% + 15% = 35%, limited to 30%) applied after all other deductions"
+  },
+  {
+   "id": "CR-03",
+   "about": "Day care by the summary's words, one night",
+   "group": "change request",
+   "expected": {
+    "decision": "approve",
+    "payable": 35000,
+    "claim_type": "daycare",
+    "rules_version": "v2027.1"
+   },
+   "got": {
+    "decision": "approve",
+    "payable": 35000,
+    "claim_type": "daycare",
+    "rules_version": "v2027.1",
+    "missing": [],
+    "flags": []
+   },
+   "ok": true,
+   "wrong": [],
+   "reason": "Payable as per policy; day care claim, no room rent limit"
+  },
+  {
+   "id": "CR-04",
+   "about": "Day care by its dates only",
+   "group": "change request",
+   "expected": {
+    "decision": "approve",
+    "payable": 35000,
+    "claim_type": "daycare",
+    "rules_version": "v2027.1"
+   },
+   "got": {
+    "decision": "approve",
+    "payable": 35000,
+    "claim_type": "daycare",
+    "rules_version": "v2027.1",
+    "missing": [],
+    "flags": []
+   },
+   "ok": true,
+   "wrong": [],
+   "reason": "Payable as per policy; day care claim, no room rent limit"
+  },
+  {
+   "id": "CR-05",
+   "about": "Inpatient in 2027: the room limit still applies",
+   "group": "change request",
+   "expected": {
+    "decision": "partial",
+    "payable": 30000,
+    "claim_type": "inpatient",
+    "rules_version": "v2027.1"
+   },
+   "got": {
+    "decision": "partial",
+    "payable": 30000,
+    "claim_type": "inpatient",
+    "rules_version": "v2027.1",
+    "missing": [],
+    "flags": []
+   },
+   "ok": true,
+   "wrong": [],
+   "reason": "proportionate deduction ratio 0.500000"
+  },
+  {
+   "id": "CR-06",
+   "about": "Senior, outside the network: 35% limited to 30%",
+   "group": "change request",
+   "expected": {
+    "decision": "partial",
+    "payable": 35000,
+    "claim_type": "inpatient",
+    "rules_version": "v2027.1"
+   },
+   "got": {
+    "decision": "partial",
+    "payable": 35000,
+    "claim_type": "inpatient",
+    "rules_version": "v2027.1",
+    "missing": [],
+    "flags": []
+   },
+   "ok": true,
+   "wrong": [],
+   "reason": "co-pay 30% (20% + 15% = 35%, limited to 30%) applied after all other deductions"
+  },
+  {
+   "id": "CR-07",
+   "about": "Smart, aged 65, outside the network: 10% + 15%",
+   "group": "change request",
+   "expected": {
+    "decision": "partial",
+    "payable": 37500,
+    "claim_type": "inpatient",
+    "rules_version": "v2027.1"
+   },
+   "got": {
+    "decision": "partial",
+    "payable": 37500,
+    "claim_type": "inpatient",
+    "rules_version": "v2027.1",
+    "missing": [],
+    "flags": []
+   },
+   "ok": true,
+   "wrong": [],
+   "reason": "co-pay 25% (10% + 15%) applied after all other deductions"
+  },
+  {
+   "id": "CR-08",
+   "about": "Smart, aged 45, outside the network: 15%",
+   "group": "change request",
+   "expected": {
+    "decision": "partial",
+    "payable": 42500,
+    "claim_type": "inpatient",
+    "rules_version": "v2027.1"
+   },
+   "got": {
+    "decision": "partial",
+    "payable": 42500,
+    "claim_type": "inpatient",
+    "rules_version": "v2027.1",
+    "missing": [],
+    "flags": []
+   },
+   "ok": true,
+   "wrong": [],
+   "reason": "co-pay 15% applied after all other deductions"
+  },
+  {
+   "id": "CR-09",
+   "about": "Senior in the network: 20% as before",
+   "group": "change request",
+   "expected": {
+    "decision": "partial",
+    "payable": 40000,
+    "claim_type": "inpatient",
+    "rules_version": "v2027.1"
+   },
+   "got": {
+    "decision": "partial",
+    "payable": 40000,
+    "claim_type": "inpatient",
+    "rules_version": "v2027.1",
+    "missing": [],
+    "flags": []
+   },
+   "ok": true,
+   "wrong": [],
+   "reason": "co-pay 20% applied after all other deductions"
+  },
+  {
+   "id": "CR-10",
+   "about": "Day care outside the network, with a non-payable item",
+   "group": "change request",
+   "expected": {
+    "decision": "partial",
+    "payable": 34000,
+    "claim_type": "daycare",
+    "rules_version": "v2027.1"
+   },
+   "got": {
+    "decision": "partial",
+    "payable": 34000,
+    "claim_type": "daycare",
+    "rules_version": "v2027.1",
+    "missing": [],
+    "flags": []
+   },
+   "ok": true,
+   "wrong": [],
+   "reason": "1 non-payable line(s) removed, INR 1000.00; day care claim (the discharge summary says \"day care\"): the room rent limit and proportionate deduction do not apply; co-pay 15% applied after all other deductions"
+  },
+  {
+   "id": "CR-11",
+   "about": "Day care cataract: the sub-limit stays, then 30%",
+   "group": "change request",
+   "expected": {
+    "decision": "partial",
+    "payable": 21000,
+    "claim_type": "daycare",
+    "rules_version": "v2027.1"
+   },
+   "got": {
+    "decision": "partial",
+    "payable": 21000,
+    "claim_type": "daycare",
+    "rules_version": "v2027.1",
+    "missing": [],
+    "flags": []
+   },
+   "ok": true,
+   "wrong": [],
+   "reason": "day care claim (the discharge summary says \"day care\"): the room rent limit and proportionate deduction do not apply; cataract sub-limit INR 30000 (per eye INR 30000 x 1); 77000.00 -> 30000; co-pay 30% (20% + 15% = 35%, limited to 30%) applied after all other deductions"
+  },
+  {
+   "id": "CR-12",
+   "about": "Day care cataract after 12 months of cover: still not payable",
+   "group": "change request",
+   "expected": {
+    "decision": "reject",
+    "payable": 0,
+    "claim_type": "daycare",
+    "rules_version": "v2027.1"
+   },
+   "got": {
+    "decision": "reject",
+    "payable": 0,
+    "claim_type": "daycare",
+    "rules_version": "v2027.1",
+    "missing": [],
+    "flags": []
+   },
+   "ok": true,
+   "wrong": [],
+   "reason": "Cataract is payable only after 24 months of continuous cover (policy started 2026-02-10) (clause 3.2)"
+  },
+  {
+   "id": "CR-13",
+   "about": "Network not stated in 2027: a person is asked",
+   "group": "change request",
+   "expected": {
+    "decision": "query",
+    "payable": null,
+    "claim_type": "inpatient",
+    "rules_version": "v2027.1"
+   },
+   "got": {
+    "decision": "query",
+    "payable": 50000,
+    "claim_type": "inpatient",
+    "rules_version": "v2027.1",
+    "missing": [
+     "network_hospital"
+    ],
+    "flags": []
+   },
+   "ok": true,
+   "wrong": [],
+   "reason": "Cannot verify required facts: network_hospital"
+  },
+  {
+   "id": "CR-14",
+   "about": "The summary says it is NOT day care",
+   "group": "change request",
+   "expected": {
+    "decision": "partial",
+    "payable": 15000,
+    "claim_type": "inpatient",
+    "rules_version": "v2027.1"
+   },
+   "got": {
+    "decision": "partial",
+    "payable": 15000,
+    "claim_type": "inpatient",
+    "rules_version": "v2027.1",
+    "missing": [],
+    "flags": []
+   },
+   "ok": true,
+   "wrong": [],
+   "reason": "proportionate deduction ratio 0.500000"
+  },
+  {
+   "id": "BK-01",
+   "about": "Books balance",
+   "group": "books",
+   "expected": {
+    "decision": "approve",
+    "payable": 50000,
+    "claim_type": "inpatient",
+    "rules_version": "v2026.1"
+   },
+   "got": {
+    "decision": "approve",
+    "payable": 50000,
+    "claim_type": "inpatient",
+    "rules_version": "v2026.1",
+    "missing": [],
+    "flags": []
+   },
+   "ok": true,
+   "wrong": [],
+   "reason": "Payable as per policy"
+  },
+  {
+   "id": "BK-02",
+   "about": "Every line read correctly, printed total Rs 9,000 too high",
+   "group": "books",
+   "expected": {
+    "decision": "query",
+    "payable": null,
+    "claim_type": "inpatient",
+    "rules_version": "v2026.1"
+   },
+   "got": {
+    "decision": "query",
+    "payable": 50000,
+    "claim_type": "inpatient",
+    "rules_version": "v2026.1",
+    "missing": [],
+    "flags": [
+     "total_mismatch"
+    ]
+   },
+   "ok": true,
+   "wrong": [],
+   "reason": "Document checks failed: total_mismatch (clause 7.4)"
+  },
+  {
+   "id": "BK-03",
+   "about": "No printed total: nothing to check the lines against",
+   "group": "books",
+   "expected": {
+    "decision": "query",
+    "payable": null,
+    "claim_type": "inpatient",
+    "rules_version": "v2026.1"
+   },
+   "got": {
+    "decision": "query",
+    "payable": 50000,
+    "claim_type": "inpatient",
+    "rules_version": "v2026.1",
+    "missing": [
+     "bill_total"
+    ],
+    "flags": []
+   },
+   "ok": true,
+   "wrong": [],
+   "reason": "Cannot verify required facts: bill_total"
+  },
+  {
+   "id": "BK-04",
+   "about": "Total is right, but room rent is not rate x days",
+   "group": "books",
+   "expected": {
+    "decision": "query",
+    "payable": null,
+    "claim_type": "inpatient",
+    "rules_version": "v2026.1"
+   },
+   "got": {
+    "decision": "query",
+    "payable": 60000,
+    "claim_type": "inpatient",
+    "rules_version": "v2026.1",
+    "missing": [
+     "room_charge"
+    ],
+    "flags": []
+   },
+   "ok": true,
+   "wrong": [],
+   "reason": "Cannot verify required facts: room_charge"
+  },
+  {
+   "id": "BK-05",
+   "about": "Two bills in one claim: both count in the amount billed",
+   "group": "books",
+   "expected": {
+    "decision": "approve",
+    "payable": 62000,
+    "claim_type": "inpatient",
+    "rules_version": "v2026.1"
+   },
+   "got": {
+    "decision": "approve",
+    "payable": 62000,
+    "claim_type": "inpatient",
+    "rules_version": "v2026.1",
+    "missing": [],
+    "flags": []
+   },
+   "ok": true,
+   "wrong": [],
+   "reason": "Payable as per policy"
+  },
+  {
+   "id": "BK-06",
+   "about": "The same bill sent twice counts once",
+   "group": "books",
+   "expected": {
+    "decision": "approve",
+    "payable": 50000,
+    "claim_type": "inpatient",
+    "rules_version": "v2026.1"
+   },
+   "got": {
+    "decision": "approve",
+    "payable": 50000,
+    "claim_type": "inpatient",
+    "rules_version": "v2026.1",
+    "missing": [],
+    "flags": []
+   },
+   "ok": true,
+   "wrong": [],
+   "reason": "Payable as per policy"
+  }
+ ],
+ "results_before": [
+  {
+   "id": "CR-01",
+   "about": "Last day of the old rules: day care, outside the network, senior",
+   "group": "change request",
+   "expected": {
+    "decision": "partial",
+    "payable": 16000,
+    "claim_type": "daycare",
+    "rules_version": "v2026.1"
+   },
+   "got": {
+    "decision": "partial",
+    "payable": 16000,
+    "claim_type": "daycare",
+    "rules_version": "v2026.1",
+    "missing": [],
+    "flags": []
+   },
+   "ok": true,
+   "wrong": [],
+   "reason": "1 non-payable line(s) removed, INR 500.00; proportionate deduction ratio 0.500000; co-pay 20% applied after all other deductions"
+  },
+  {
+   "id": "CR-02",
+   "about": "The same claim one day later",
+   "group": "change request",
+   "expected": {
+    "decision": "partial",
+    "payable": 24500,
+    "claim_type": "daycare",
+    "rules_version": "v2027.1"
+   },
+   "got": {
+    "decision": "partial",
+    "payable": 16000,
+    "claim_type": "daycare",
+    "rules_version": "v2026.1",
+    "missing": [],
+    "flags": []
+   },
+   "ok": false,
+   "wrong": [
+    "payable"
+   ],
+   "reason": "1 non-payable line(s) removed, INR 500.00; proportionate deduction ratio 0.500000; co-pay 20% applied after all other deductions"
+  },
+  {
+   "id": "CR-03",
+   "about": "Day care by the summary's words, one night",
+   "group": "change request",
+   "expected": {
+    "decision": "approve",
+    "payable": 35000,
+    "claim_type": "daycare",
+    "rules_version": "v2027.1"
+   },
+   "got": {
+    "decision": "partial",
+    "payable": 20000,
+    "claim_type": "daycare",
+    "rules_version": "v2026.1",
+    "missing": [],
+    "flags": []
+   },
+   "ok": false,
+   "wrong": [
+    "decision",
+    "payable"
+   ],
+   "reason": "1 non-payable line(s) removed, INR 500.00; proportionate deduction ratio 0.500000"
+  },
+  {
+   "id": "CR-04",
+   "about": "Day care by its dates only",
+   "group": "change request",
+   "expected": {
+    "decision": "approve",
+    "payable": 35000,
+    "claim_type": "daycare",
+    "rules_version": "v2027.1"
+   },
+   "got": {
+    "decision": "partial",
+    "payable": 23000,
+    "claim_type": "daycare",
+    "rules_version": "v2026.1",
+    "missing": [],
+    "flags": []
+   },
+   "ok": false,
+   "wrong": [
+    "decision",
+    "payable"
+   ],
+   "reason": "1 non-payable line(s) removed, INR 500.00; proportionate deduction ratio 0.600000"
+  },
+  {
+   "id": "CR-05",
+   "about": "Inpatient in 2027: the room limit still applies",
+   "group": "change request",
+   "expected": {
+    "decision": "partial",
+    "payable": 30000,
+    "claim_type": "inpatient",
+    "rules_version": "v2027.1"
+   },
+   "got": {
+    "decision": "partial",
+    "payable": 30000,
+    "claim_type": "inpatient",
+    "rules_version": "v2026.1",
+    "missing": [],
+    "flags": []
+   },
+   "ok": true,
+   "wrong": [],
+   "reason": "proportionate deduction ratio 0.500000"
+  },
+  {
+   "id": "CR-06",
+   "about": "Senior, outside the network: 35% limited to 30%",
+   "group": "change request",
+   "expected": {
+    "decision": "partial",
+    "payable": 35000,
+    "claim_type": "inpatient",
+    "rules_version": "v2027.1"
+   },
+   "got": {
+    "decision": "partial",
+    "payable": 40000,
+    "claim_type": "inpatient",
+    "rules_version": "v2026.1",
+    "missing": [],
+    "flags": []
+   },
+   "ok": false,
+   "wrong": [
+    "payable"
+   ],
+   "reason": "co-pay 20% applied after all other deductions"
+  },
+  {
+   "id": "CR-07",
+   "about": "Smart, aged 65, outside the network: 10% + 15%",
+   "group": "change request",
+   "expected": {
+    "decision": "partial",
+    "payable": 37500,
+    "claim_type": "inpatient",
+    "rules_version": "v2027.1"
+   },
+   "got": {
+    "decision": "partial",
+    "payable": 45000,
+    "claim_type": "inpatient",
+    "rules_version": "v2026.1",
+    "missing": [],
+    "flags": []
+   },
+   "ok": false,
+   "wrong": [
+    "payable"
+   ],
+   "reason": "co-pay 10% applied after all other deductions"
+  },
+  {
+   "id": "CR-08",
+   "about": "Smart, aged 45, outside the network: 15%",
+   "group": "change request",
+   "expected": {
+    "decision": "partial",
+    "payable": 42500,
+    "claim_type": "inpatient",
+    "rules_version": "v2027.1"
+   },
+   "got": {
+    "decision": "approve",
+    "payable": 50000,
+    "claim_type": "inpatient",
+    "rules_version": "v2026.1",
+    "missing": [],
+    "flags": []
+   },
+   "ok": false,
+   "wrong": [
+    "decision",
+    "payable"
+   ],
+   "reason": "Payable as per policy"
+  },
+  {
+   "id": "CR-09",
+   "about": "Senior in the network: 20% as before",
+   "group": "change request",
+   "expected": {
+    "decision": "partial",
+    "payable": 40000,
+    "claim_type": "inpatient",
+    "rules_version": "v2027.1"
+   },
+   "got": {
+    "decision": "partial",
+    "payable": 40000,
+    "claim_type": "inpatient",
+    "rules_version": "v2026.1",
+    "missing": [],
+    "flags": []
+   },
+   "ok": true,
+   "wrong": [],
+   "reason": "co-pay 20% applied after all other deductions"
+  },
+  {
+   "id": "CR-10",
+   "about": "Day care outside the network, with a non-payable item",
+   "group": "change request",
+   "expected": {
+    "decision": "partial",
+    "payable": 34000,
+    "claim_type": "daycare",
+    "rules_version": "v2027.1"
+   },
+   "got": {
+    "decision": "partial",
+    "payable": 20000,
+    "claim_type": "daycare",
+    "rules_version": "v2026.1",
+    "missing": [],
+    "flags": []
+   },
+   "ok": false,
+   "wrong": [
+    "payable"
+   ],
+   "reason": "1 non-payable line(s) removed, INR 1000.00; proportionate deduction ratio 0.500000"
+  },
+  {
+   "id": "CR-11",
+   "about": "Day care cataract: the sub-limit stays, then 30%",
+   "group": "change request",
+   "expected": {
+    "decision": "partial",
+    "payable": 21000,
+    "claim_type": "daycare",
+    "rules_version": "v2027.1"
+   },
+   "got": {
+    "decision": "partial",
+    "payable": 24000,
+    "claim_type": "daycare",
+    "rules_version": "v2026.1",
+    "missing": [],
+    "flags": []
+   },
+   "ok": false,
+   "wrong": [
+    "payable"
+   ],
+   "reason": "proportionate deduction ratio 0.416667; cataract sub-limit INR 30000 (per eye INR 30000 x 1); 46667.00 -> 30000; co-pay 20% applied after all other deductions"
+  },
+  {
+   "id": "CR-12",
+   "about": "Day care cataract after 12 months of cover: still not payable",
+   "group": "change request",
+   "expected": {
+    "decision": "reject",
+    "payable": 0,
+    "claim_type": "daycare",
+    "rules_version": "v2027.1"
+   },
+   "got": {
+    "decision": "reject",
+    "payable": 0,
+    "claim_type": "daycare",
+    "rules_version": "v2026.1",
+    "missing": [],
+    "flags": []
+   },
+   "ok": true,
+   "wrong": [],
+   "reason": "Cataract is payable only after 24 months of continuous cover (policy started 2026-02-10) (clause 3.2)"
+  },
+  {
+   "id": "CR-13",
+   "about": "Network not stated in 2027: a person is asked",
+   "group": "change request",
+   "expected": {
+    "decision": "query",
+    "payable": null,
+    "claim_type": "inpatient",
+    "rules_version": "v2027.1"
+   },
+   "got": {
+    "decision": "approve",
+    "payable": 50000,
+    "claim_type": "inpatient",
+    "rules_version": "v2026.1",
+    "missing": [],
+    "flags": []
+   },
+   "ok": false,
+   "wrong": [
+    "decision",
+    "asked"
+   ],
+   "reason": "Payable as per policy"
+  },
+  {
+   "id": "CR-14",
+   "about": "The summary says it is NOT day care",
+   "group": "change request",
+   "expected": {
+    "decision": "partial",
+    "payable": 15000,
+    "claim_type": "inpatient",
+    "rules_version": "v2027.1"
+   },
+   "got": {
+    "decision": "partial",
+    "payable": 15000,
+    "claim_type": "inpatient",
+    "rules_version": "v2026.1",
+    "missing": [],
+    "flags": []
+   },
+   "ok": true,
+   "wrong": [],
+   "reason": "proportionate deduction ratio 0.500000"
+  }
+ ]
+}

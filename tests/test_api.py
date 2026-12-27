@@ -144,7 +144,7 @@ def test_analytics_and_evals_endpoints(client):
     assert a["claims"] >= 1 and a["billed"] >= a["payable"] > 0 and a["decisions"]
     assert sum(h["n"] for h in a["time_hist"]) >= 1
     e = client.get("/api/evals").json()
-    assert set(e) == {"gold", "stress", "reject", "change_request"}
+    assert set(e) == {"gold", "stress", "reject", "change_request"} and all(e.values())            # every report is in the repository
 
 
 def test_retry_rules(client):

@@ -12,6 +12,7 @@ data/*
 evals/reports/*
 !evals/reports/latest.json
 !evals/reports/stress.json
+!evals/reports/change_request.json
 # local
 .DS_Store
 __pycache__/
