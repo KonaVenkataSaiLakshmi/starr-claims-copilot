@@ -37,12 +37,12 @@
   },
   "fully_correct": "20/20",
   "cost_inr_per_claim": {
-   "mean": 0.0247,
-   "max": 0.0385
+   "mean": 0.0203,
+   "max": 0.0302
   },
   "latency_s_per_step": {
    "adjudicate_s": {
-    "mean": 0.001,
+    "mean": 0.019,
     "p95": 0.002
    },
    "explain_s": {
@@ -50,32 +50,32 @@
     "p95": 0.0
    },
    "extract_s": {
-    "mean": 0.284,
-    "p95": 2.771
+    "mean": 0.229,
+    "p95": 2.084
    },
    "fraud_s": {
     "mean": 0.03,
-    "p95": 0.003
+    "p95": 0.001
    },
    "member_s": {
     "mean": 0.0,
-    "p95": 0.002
+    "p95": 0.0
    },
    "ocr_s": {
-    "mean": 2.871,
-    "p95": 3.731
+    "mean": 2.177,
+    "p95": 2.568
    },
    "render_s": {
-    "mean": 4.788,
-    "p95": 6.498
+    "mean": 4.155,
+    "p95": 5.506
    },
    "total_s": {
-    "mean": 8.232,
-    "p95": 10.15
+    "mean": 6.779,
+    "p95": 9.095
    }
   },
-  "wall_clock_s": 173.9,
-  "rules_version": "2026-12-23.v3",
+  "wall_clock_s": 143.5,
+  "rules_version": "v2026.1",
   "failures": [],
   "cache": "warm OCR cache"
  },

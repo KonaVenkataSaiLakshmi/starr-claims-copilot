@@ -26,6 +26,7 @@ class ClaimAnalysis:
     page_hashes: list[str] = field(default_factory=list)
     page_src: list[tuple[int, int]] = field(default_factory=list)
     name_candidates: list = field(default_factory=list)
+    bill_conflicts: list = field(default_factory=list)          # (bill used, another copy of it with a different total)
 
     @property
     def bill(self) -> PageResult | None:
@@ -157,12 +158,21 @@ def analyze_files(
     return ca
 
 
+def _same_content(b: PageResult, seen: dict[str, PageResult]) -> str | None:
+    """A copy whose bill number could not be read is still the same bill when every line and the total are the same."""
+    lines = lambda x: [(i.label, i.amount) for i in x.items]
+    return next((k for k, o in seen.items() if b.items and lines(o) == lines(b) and o.printed_total == b.printed_total), None)
+
+
 def _merge(ca: ClaimAnalysis) -> None:
     bills = ca.by_type("bill")
     seen: dict[str, PageResult] = {}
     for b in bills:  # exact repeats of the same bill inside one claim are one bill
-        key = str(b.fields["bill_no"].value) if "bill_no" in b.fields else f"page{b.index}"
-        if key not in seen or len(b.items) > len(seen[key].items):
+        key = str(b.fields["bill_no"].value) if "bill_no" in b.fields else _same_content(b, seen) or f"page{b.index}"
+        old = seen.get(key)
+        if old and not (old.total_mismatch or b.total_mismatch) and None not in (old.printed_total, b.printed_total) and abs(old.printed_total - b.printed_total) >= 1:
+            ca.bill_conflicts.append((old, b))
+        if old is None or len(b.items) > len(old.items):
             seen[key] = b
     ca.bills = list(seen.values())
     bill = ca.bill
@@ -203,9 +213,9 @@ def _merge(ca: ClaimAnalysis) -> None:
     put("procedure", pr.value if pr else None, pr.ev if pr else None)
 
     if bill:
-        lines_sum = sum((i.amount for i in bill.items), Decimal(0))
-        total = lines_sum if bill.total_mismatch or bill.printed_total is None else bill.printed_total
-        total = total.quantize(Decimal("0.01"))
+        sums = [sum((i.amount for i in b.items), Decimal(0)) for b in ca.bills]                     # the claim is billed for every bill in it, not only the first
+        lines_sum = sum(sums, Decimal(0))
+        total = sum((s if b.total_mismatch or b.printed_total is None else b.printed_total for b, s in zip(ca.bills, sums)), Decimal(0)).quantize(Decimal("0.01"))
         put("total_billed", total, bill.total_ev)
         put("printed_total", bill.printed_total, bill.total_ev)
         put("lines_sum", lines_sum, None)

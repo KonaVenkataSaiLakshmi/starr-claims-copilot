@@ -33,6 +33,7 @@
     <h3>Submit a claim</h3>
     <label>Policy number * <input name="policy_number" required placeholder="e.g. STH2400074" autocomplete="off"></label>
     <label>Claim ID <small>(optional, generated if blank)</small> <input name="claim_id" pattern="[A-Za-z0-9_.-]*" placeholder="auto"></label>
+    <label>Network hospital <select name="network"><option value="">Not known</option><option value="true">Yes</option><option value="false">No</option></select></label>
     <label>Documents <input type="file" name="files" multiple required accept=".pdf,.jpg,.jpeg,.png"></label>
     <div class="row"><button value="cancel" formnovalidate>Cancel</button><button class="primary" id="uploadgo" value="go">Upload</button></div>
     <p class="hint" id="uploadmsg"></p>

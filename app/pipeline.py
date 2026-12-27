@@ -24,7 +24,7 @@ from .config import Settings
 from .db import Repo
 from .llm import LLM, NoLLM, Usage, cross_check_policy, make_llm
 from .policy import Policy, load_policies, plan_key
-from .rules import load_all_configs, Member, adjudicate, decide, load_config, parse_iso
+from .rules import load_all_configs, Member, adjudicate, decide, load_config, parse_iso, pick_config
 from .soap import CoreClient, CoreError
 
 log = logging.getLogger("starr.pipeline")
@@ -71,13 +71,14 @@ def build_context(settings: Settings, core: CoreClient | None = None, llm: LLM |
     if hasattr(blobs, "bind"):
         blobs.bind(repo)                                      # BLOB_BACKEND=db: objects live in the same database
     policies = load_policies(settings.policies_dir)
-    cfg = load_config(settings.rules_dir, settings.rules_version)
+    all_cfgs = load_all_configs(settings.rules_dir)
+    cfg = pick_config(all_cfgs, load_config(settings.rules_dir, settings.rules_version), None, settings.rule_mode)      # in force today
     llm = llm or make_llm(settings)
     if core is None and settings.soap_url:
         core = CoreClient(settings.soap_url, settings.soap_user, settings.soap_password, settings.soap_timeout,
                           max_attempts=settings.max_attempts)
     ocr_cache = BlobCache(blobs) if settings.use_blob_ocr_cache else DirCache(settings.data_dir / "ocr_cache")
-    ctx = Context(settings, repo, policies, cfg, llm, core, all_cfgs=load_all_configs(settings.rules_dir), blobs=blobs, ocr_cache=ocr_cache)
+    ctx = Context(settings, repo, policies, cfg, llm, core, all_cfgs=all_cfgs, blobs=blobs, ocr_cache=ocr_cache)
     for p in policies.values() if llm.startup_check else ():
         ctx.policy_warnings += [f"{p.plan}: {w}" for w in cross_check_policy(llm, p)]
     return ctx

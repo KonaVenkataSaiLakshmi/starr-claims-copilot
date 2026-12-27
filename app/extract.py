@@ -240,13 +240,12 @@ def parse_bill(page: OcrPage, idx: int, allow_second_pass: bool = True) -> PageR
     hit = kv_lookup(lines, ["Room"], 85)
     if hit:
         val, ln = hit
-        rate = re.search(r"Rs\.?\s*([0-9][0-9,]*)\s*/\s*day", val, re.I)
-        days = re.search(r"[xX×]\.?\s*(\d+)", val)
+        rate, days = _room_terms(val)
         res.fields["room_type"] = Field("icu" if re.search(r"icu|intensive", val, re.I) else "normal", _ev(idx, ln))
         if rate:
-            res.fields["room_rate"] = Field(Decimal(rate.group(1).replace(",", "")), _ev(idx, ln))
+            res.fields["room_rate"] = Field(rate, _ev(idx, ln))
         if days:
-            res.fields["room_days"] = Field(int(days.group(1)), _ev(idx, ln))
+            res.fields["room_days"] = Field(days, _ev(idx, ln))
     # line items between "Particulars" and "TOTAL"
     items, total, item_lines, total_line = _items_from_lines(lines, idx)
     res.items = items
@@ -255,7 +254,30 @@ def parse_bill(page: OcrPage, idx: int, allow_second_pass: bool = True) -> PageR
         _reconcile(page, res, idx, allow_second_pass)
     elif res.printed_total is None:
         res.uncertain.append("printed_total")
+    if hit and allow_second_pass:
+        _check_room(page, res, hit[1])
     return res
+
+
+def _room_terms(text: str) -> tuple[Decimal | None, int | None]:
+    """'Single room @ Rs 4,000/day x 3' -> (4000, 3)."""
+    rate = re.search(r"Rs\.?\s*([0-9][0-9,]*)\s*/\s*day", text, re.I)
+    days = re.search(r"[xX×]\.?\s*(\d+)", text)
+    return (Decimal(rate.group(1).replace(",", "")) if rate and rate.group(1).replace(",", "") else None), (int(days.group(1)) if days else None)
+
+
+def _check_room(page: OcrPage, res: PageResult, ln: OcrLine) -> None:
+    """Rate x days must give the room rent line. If not, read the room line again, and use a reading only if it does."""
+    rent = sum((it.amount for it in res.items if it.category == "room_rent"), Decimal(0))
+    rate, days = (res.fields[k].value if k in res.fields else None for k in ("room_rate", "room_days"))
+    if not rent or (rate and days and abs(rate * days - rent) < 1):
+        return
+    for txt in reread_bbox(page, ln.bbox):
+        r, d = _room_terms(txt)
+        r, d = r or rate, d or days
+        if r and d and abs(r * d - rent) < 1:
+            res.fields["room_rate"], res.fields["room_days"] = Field(r, _ev(res.index, ln, txt.strip())), Field(d, _ev(res.index, ln, txt.strip()))
+            return
 
 
 def _items_from_lines(lines: list[OcrLine], idx: int):

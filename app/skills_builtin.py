@@ -108,7 +108,7 @@ def prescriptions(sc):
     return SkillResult("\n".join(out) + bill + note + ("\nOriginal (audited): " + ", ".join(links) if links else ""), cites, ["policy calculation", "documents", "confidence"])
 
 
-@skill("medicine_search", "Which claims carry a given medicine", [r"\b(which|who|list|find|search|any|how many)\b.*\b(claims?|patients?|prescribed|prescriptions?|taking|have|has|with)\b"], scope="global", priority=15)
+@skill("medicine_search", "Which claims carry a given medicine", [r"^(?!.*\b(waiting|pending|queued?|undecided|open claims?|backlog)\b)(?!\W*how many claims\W*(are there\W*)?$).*\b(which|who|list|find|search|any|how many)\b.*\b(claims?|patients?|prescribed|prescriptions?|taking|have|has|with)\b"], scope="global", priority=15)
 def medicine_search(sc):
     import re as _re
     from rapidfuzz import fuzz as _fz, process as _pr
@@ -249,6 +249,47 @@ def declared_vs_read(sc):
     return SkillResult(f"Typed by the claimant vs read from documents ({sc.claim_id}):\n" + ("\n".join(rows) or "• nothing comparable was typed"), [{"type": "claim", "claim": sc.claim_id}])
 
 
+@skill("what_if", "What would be payable with another room rate, plan, age, day care or network hospital: the rules engine runs again",
+       [explain.WHAT_IF], priority=8)
+def what_if(sc):
+    from .graph import build_copilot_graph
+    if (u := _unfinished(sc.report(sc.claim_id))):
+        return u
+    sc.ctx.copilot_graph = sc.ctx.copilot_graph or build_copilot_graph(sc.ctx)              # the same calculation as the claim's Copilot tab
+    question = re.sub(rf"(?i)\b{re.escape(sc.claim_id)}\b", " ", sc.text)
+    out = sc.ctx.copilot_graph.invoke({"claim_id": sc.claim_id, "question": question})
+    return SkillResult(f"{sc.claim_id}: {out['answer']}", [{"type": "clause", "claim": sc.claim_id, "clause": c["clause"]} for c in out["citations"] if c.get("clause")],
+                       ["policy calculation", "summary"], out.get("detail") or None)
+
+
+@skill("claim_type", "Is the claim day care or inpatient, and was it a network hospital", [r"\bclaim type\b|\btype of claim\b|\b(is|was)\b.*\b(day.?care|in.?patient)\b|\bnetwork hospital\b|\b(in|outside|out of|non)[\s-]+(the )?network\b"], priority=28)
+def claim_type(sc):
+    r = sc.report(sc.claim_id)
+    if (u := _unfinished(r)):
+        return u
+    cal = r["calculation"]
+    kind = {"daycare": "day care", "inpatient": "inpatient"}.get(cal.get("care"), "not recorded (it was processed before claim types were added)")
+    place = {True: "Network hospital: yes.", False: "Network hospital: no."}.get(cal.get("network"), "Network hospital: nobody has said. An officer can set it on the claim screen.")
+    rules = [c for c in cal["citations"] if str(c["clause"]).startswith("CR-")]
+    return SkillResult(f"{sc.claim_id}: claim type {kind}" + (f", because {cal['care_reason']}" if cal.get("care_reason") else "") + f". {place} Rules version {r['rules_version']}."
+                       + "".join(f"\n[cl. {c['clause']}] {c['text']}" for c in rules), [{"type": "clause", "claim": sc.claim_id, "clause": c["clause"]} for c in rules], ["policy calculation", "summary"])
+
+
+@skill("books", "Do the numbers agree: lines against the printed total, room rent against rate x days", [r"\breconcil\w*|\b(adds?|added) up\b|\bbooks?\b|\b(numbers|totals?|lines|sums?)\b.*\b(agree|match|balance|tally|correct)\b"], priority=18)
+def books(sc):
+    r = sc.report(sc.claim_id)
+    if (u := _unfinished(r)):
+        return u
+    rows = r["calculation"].get("reconciliation") or []
+    if not rows:
+        return SkillResult(f"{sc.claim_id} was processed before these checks were added, so nothing is recorded. Retry the claim to run them.")
+    side = lambda v: "not read" if v is None else inr(v)
+    bad = [x for x in rows if not x["ok"]]
+    head = f"{len(bad)} of {len(rows)} checks do not agree" if bad else f"All {len(rows)} checks agree"
+    return SkillResult(f"{sc.claim_id}: {head}.\n" + "\n".join(f"• {'✓' if x['ok'] else '✗'} {x['check']}" + ("" if x["left"] is None and x["right"] is None else f": {side(x['left'])} / {side(x['right'])}") for x in rows),
+                       [{"type": "page", "claim": sc.claim_id, "page": x["page"]} for x in rows if x["page"]], ["policy calculation", "fraud signals"])
+
+
 @skill("ask_documents", "Any other question about one claim, answered only from its documents, record and policy, or “I don't know”", [], priority=95)
 def ask_documents(sc):
     r = sc.report(sc.claim_id)
@@ -265,7 +306,7 @@ def ask_documents(sc):
                        ["summary", "documents", "policy calculation"], {"mode": out["mode"], "unknown": out["mode"] == "unknown"})
 
 
-@skill("queue_overview", "Queue health: how many are waiting, oldest, SLA, lanes", [r"\b(queue|backlog|waiting|sla|oldest|how many|workload|throughput)\b"], scope="global", priority=60)
+@skill("queue_overview", "Queue health: how many are waiting, oldest, SLA, lanes", [r"\b(queue|backlog|waiting|sla|oldest|how many|workload|throughput)\b|\bclaims?\b.*\b(pending|undecided)\b"], scope="global", priority=60)
 def queue_overview(sc):
     L = sc.live()
     A = L["awaiting"]
@@ -274,7 +315,7 @@ def queue_overview(sc):
                        f"{L['backlog']} in the machine, {L['failed']} failed. Lanes: {lanes}. Throughput {L['rate_per_min']}/min.", [{"type": "live"}], ["who is waiting longest?"])
 
 
-@skill("help", "List what the assistant can do (generated from the installed skills)", [r"\b(help|what can you do|skills?|commands?)\b"], scope="global", priority=5)
+@skill("help", "List what the assistant can do (generated from the installed skills)", [r"\bhelp\b(?!\s+(me\s+)?(with|understand|find))|\b(what can you do|skills?|commands?)\b"], scope="global", priority=5)
 def help_skill(sc):
     rows = [f"• {s.name}: {s.description}" for s in sorted(REGISTRY.values(), key=lambda s: s.name)]
     return SkillResult("Name a patient or claim id, then ask for any of:\n" + "\n".join(rows) + "\nFollow-ups keep the same patient until you name another.")

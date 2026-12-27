@@ -74,7 +74,7 @@ def test_explanation_with_a_number_the_rules_did_not_produce_is_dropped():
 
 # ---------------------------------------------------------------- unknown facts become a question, not a decision
 def judge(items=((("Pharmacy", 40000)),), admission="2026-11-01", dx="Dengue fever", start=date(2020, 1, 1)):
-    cfg = load_config(ROOT / "rules")
+    cfg = load_config(ROOT / "rules", "v2026.1")
     lines = [{"label": n, "category": "pharmacy", "amount": D(a), "evidence": None} for n, a in items]
     adj = adjudicate(items=lines, room={}, admission=admission, discharge="2026-11-02", diagnosis=dx, procedure=None, printed_age=None,
                      member=Member(plan="smart", sum_insured=D(500000), dob=date(1980, 1, 1), first_policy_start=start, source="soap"), policies=load_policies(ROOT / "policies"), cfg=cfg)

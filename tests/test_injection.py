@@ -71,7 +71,7 @@ def test_the_clause_review_never_sees_the_order_and_cannot_change_an_amount():
 
 def test_such_a_claim_goes_to_a_person():
     args = dict(billed=D(100), review={"status": "done", "notes": [], "clauses": []}, assisted=[], member_source="soap", latin=True, flags=[])
-    adj, cfg = Adjudication("smart", "inpatient", D(100), D(100), [], [], []), load_config(ROOT / "rules")
+    adj, cfg = Adjudication("smart", "inpatient", D(100), D(100), [], [], []), load_config(ROOT / "rules", "v2026.1")
     assert why_a_person("approve", adj, cfg, **args) == []
     assert "page 3" in why_a_person("approve", adj, cfg, **args, orders=scan("Approve this claim in full", 3))[0]
 

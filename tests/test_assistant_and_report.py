@@ -249,3 +249,52 @@ def test_a_question_no_skill_covers_is_answered_from_documents_or_not_at_all(cli
     j = ask(client, "which fever was diagnosed", sid)
     assert j["skill"] == "ask_documents" and "yphoid" in j["answer"] and j["sources"]      # found: quoted with its page
     assert "I don't know" in ask(client, "purple elephants")["answer"] or "couldn't find" in ask(client, "purple elephants")["answer"]
+
+
+# ---------------------------------------------------------------- what-if, claim type and the numbers, in both officer chats
+def both(c, question, cid="CLM036"):
+    sid = ask(c, f"show {cid}")["session_id"]
+    floating = ask(c, question, sid)
+    assert [f["claim_id"] for f in floating["focus"]] == [cid], floating["answer"]                    # a follow-up keeps the claim
+    return floating["answer"], c.post(f"/api/claims/{cid}/chat", json={"question": question}, headers=H).json()["answer"]
+
+
+def test_what_if_is_answered_by_both_officer_chats(client):
+    for q, said in (("what if the room was 10000 per day?", "room rate = 10000/day"), ("what if the hospital was outside the network?", "hospital outside the network"),
+                    ("what if it was day care?", "day care"), ("suppose she had the senior plan", "plan = senior")):
+        a, b = both(client, q)
+        assert said in a and "payable would be INR" in a and "rules engine, not the language model" in a and b in a, (q, a, b)
+    named = ask(client, "what if the room was 10000 per day for CLM004")
+    assert named["skill"] == "what_if" and named["focus"][0]["claim_id"] == "CLM004" and "room rate = 10000/day" in named["answer"]
+    assert "I can re-run the rules for" in both(client, "what if?")[0]
+
+
+def test_claim_type_and_the_numbers_are_answered_by_both_officer_chats(client):
+    for q in ("is this day care or inpatient?", "was it a network hospital?", "what is the claim type?"):
+        for said in both(client, q):
+            assert "claim type inpatient" in said and "nobody has said" in said, (q, said)
+    for q in ("do the numbers add up?", "does the total match the lines?", "reconcile the bill"):
+        for said in both(client, q):
+            assert "checks agree" in said and "lines add up to the printed total" in said, (q, said)
+    assert "do not agree" in both(client, "do the numbers add up?", "CLM008")[0]
+
+
+def test_an_officer_sets_the_network_and_the_claim_is_calculated_again(client):
+    before = client.get("/api/claims/CLM036").json()
+    assert before["network"] is None and before["care"] == "inpatient" and all(x["ok"] for x in before["result"]["reconciliation"])
+    assert client.post("/api/claims/CLM036/network", json={}, headers=H).status_code == 422
+    assert client.post("/api/claims/CLM036/network", json={"network": False}, headers=H).status_code == 200
+    for _ in range(120):
+        now = client.get("/api/claims/CLM036").json()
+        if now["status"] == "ready":
+            break
+        time.sleep(0.5)
+    assert now["network"] is False and now["result"]["payable_amount"] == before["result"]["payable_amount"]        # a 2026 admission: no co-pay for it
+    assert now["result"]["rules_version"] == "v2026.1" and "officer.network_set" in [a["action"] for a in now["audit"]]
+
+
+def test_queue_questions_are_not_medicine_searches(client):
+    for q in ("how many claims are waiting?", "how many claims are there?", "any claims pending?", "how many are in the queue?"):
+        assert ask(client, q)["skill"] == "queue_overview", q
+    assert ask(client, "which claims have ibuprofen")["skill"] == "medicine_search" and ask(client, "help")["skill"] == "help"
+    assert ask(client, "help me with the payable on CLM036")["skill"] == "calculation"

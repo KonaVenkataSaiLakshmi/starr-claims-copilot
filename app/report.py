@@ -66,7 +66,8 @@ def build_report(ctx, claim_id: str) -> dict | None:
                     "basis": "lowest OCR reading confidence among the key fields", "reasons": reasons,
                     "needs_attention": bool(reasons) or (overall is not None and overall < MID)},
         calculation={"ledger": res["ledger"], "citations": res["citations"], "trace": res.get("trace", []), "plan": res.get("plan"),
-                     "claim_type": res.get("claim_type"), "age_at_admission": res.get("age_at_admission"),
+                     "claim_type": res.get("claim_type"), "care": res.get("care"), "care_reason": res.get("care_reason"), "network": res.get("network"),
+                     "reconciliation": res.get("reconciliation") or [], "age_at_admission": res.get("age_at_admission"),
                      "member_source": res.get("member_source"), "billed": sum(l["billed"] for l in res["ledger"]), "payable": res["payable_amount"]},
         recommendation={"decision": res["decision"], "payable": res["payable_amount"], "reason": res["reason"], "lane": row["lane"]},
         signals=res.get("flags", []),
@@ -97,6 +98,8 @@ def render_html(r: dict) -> str:
         h.append("<h2>Policy calculation</h2><table><tr><th>Line<th class=n>Billed<th class=n>Payable<th>Why / clause</tr>" + "".join(
             f"<tr><td>{e(l['label'])}<td class=n>{inr(l['billed'])}<td class=n>{inr(l['payable'])}<td>{e(l.get('explanation') or l.get('reason'))} {' '.join('[cl. ' + e(c) + ']' for c in l['clauses'])}</tr>" for l in cal["ledger"]) + "</table>")
         h.append("<h3>Policy clauses cited</h3>" + "".join(f"<p><b>cl. {e(c.get('clause'))}</b> {e(c.get('policy'))}<br><small>{e(c.get('text'))}</small></p>" for c in cal["citations"]))
+        if cal["reconciliation"]:
+            h.append("<h3>Do the numbers agree?</h3><ul>" + "".join(f"<li>{'Yes' if x['ok'] else '<b>No</b>'}: {e(x['check'])} ({e(x['left'])} / {e(x['right'])})</li>" for x in cal["reconciliation"]) + "</ul>")
         h.append("<h3>Calculation trace</h3><pre>" + e("\n".join(cal["trace"])) + "</pre>")
         h.append("<h2>Signals</h2>" + ("<ul>" + "".join(f"<li><b>{e(s['code'])}</b> {e(s['detail'])}</li>" for s in r["signals"]) + "</ul>" if r["signals"] else "<p>None.</p>"))
         h.append("<h2>Documents</h2><table><tr><th>Page<th>Type<th>OCR conf<th>Script</tr>" + "".join(

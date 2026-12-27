@@ -53,6 +53,7 @@ def test_contract_shape(client):
     assert r["decision"] in ("approve", "partial", "reject", "query")
     assert set(r["fields"]) == {"patient_name", "admission_date", "discharge_date", "diagnosis", "total_billed"}
     assert isinstance(r["fraud_flags"], list) and isinstance(r["payable_amount"], (int, float))
+    assert (r["claim_type"], r["rules_version"], r["decision"], r["payable_amount"]) == ("inpatient", "v2026.1", "approve", 35700)
 
 
 def test_planted_duplicate_is_flagged(client):
@@ -143,7 +144,7 @@ def test_analytics_and_evals_endpoints(client):
     assert a["claims"] >= 1 and a["billed"] >= a["payable"] > 0 and a["decisions"]
     assert sum(h["n"] for h in a["time_hist"]) >= 1
     e = client.get("/api/evals").json()
-    assert set(e) == {"gold", "stress", "reject"}
+    assert set(e) == {"gold", "stress", "reject", "change_request"}
 
 
 def test_retry_rules(client):

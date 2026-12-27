@@ -106,6 +106,10 @@ def download_files(urls: list[str], dest: Path, allow_private: bool = False) -> 
 
 
 # --------------------------------------------------------------------------------- models
+class NetworkIn(BaseModel):
+    network: bool
+
+
 class EvalClaim(BaseModel):
     claim_id: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")
     policy_number: str = Field(min_length=1, max_length=40)
@@ -270,7 +274,7 @@ def create_app(settings: Settings | None = None, ctx: Context | None = None, sta
                 r = jload(row["result"])
                 out["result"] = {"decision": r["decision"], "payable_amount": r["payable_amount"], "fields": r["fields"],
                                  "fraud_flags": r["fraud_flags"], "reason": r["reason"], "citations": r["citations"],
-                                 "ledger": r["ledger"], "rules_version": r["rules_version"]}
+                                 "ledger": r["ledger"], "rules_version": r["rules_version"], "claim_type": _claim_type(r)}
                 try:                                                    # the contract is enforced, not assumed
                     EvalStatus.model_validate(out)
                 except Exception as e:
@@ -280,6 +284,11 @@ def create_app(settings: Settings | None = None, ctx: Context | None = None, sta
             else:
                 out["progress"] = jload(row["progress"])
             return out
+
+    def _claim_type(r: dict) -> str:
+        """inpatient | daycare. Claims processed before this was recorded are told apart by their dates."""
+        f = r["fields"]
+        return r.get("care") or ("daycare" if f.get("admission_date") and f["admission_date"] == f.get("discharge_date") else "inpatient")
 
     def _scratch() -> Path:
         st.scratch_dir.mkdir(parents=True, exist_ok=True)
@@ -339,8 +348,9 @@ def create_app(settings: Settings | None = None, ctx: Context | None = None, sta
         return StreamingResponse((data[i:i + (1 << 20)] for i in range(0, len(data), 1 << 20)), media_type=ctype, headers=headers)
 
     @app.post("/api/claims")
-    def upload_claim(policy_number: str = Form(...), claim_id: str = Form(""), files: list[UploadFile] = File(default=[]), big: str = Form("")):
-        """Policy number is mandatory; the claim id is optional and generated when left blank."""
+    def upload_claim(policy_number: str = Form(...), claim_id: str = Form(""), files: list[UploadFile] = File(default=[]), big: str = Form(""),
+                     network: bool | None = Form(None)):
+        """Policy number is mandatory; the claim id is optional and generated when left blank. `network`: was it a network hospital? Leave it out when not known."""
         c = C()
         if len(files) > MAX_FILES or not (files or big):
             raise HTTPException(400, f"1 to {MAX_FILES} files")
@@ -376,8 +386,8 @@ def create_app(settings: Settings | None = None, ctx: Context | None = None, sta
             p.rename(q)
             paths.append(str(q))
         refs = _ingest(c, paths, dest)
-        c.repo.enqueue(claim_id, policy_number, refs, "workbench")
-        c.repo.audit(claim_id, "workbench", "received", {"files": len(refs)})
+        c.repo.enqueue(claim_id, policy_number, refs, "workbench", network)
+        c.repo.audit(claim_id, "workbench", "received", {"files": len(refs), "network": network})
         kick()
         return {"claim_id": claim_id, "status": "queued"}
 
@@ -391,7 +401,7 @@ def create_app(settings: Settings | None = None, ctx: Context | None = None, sta
                 "processing_s": round(fin - r["received_at"], 2) if fin else None,
                 "final_decision": r["final_decision"], "final_payable": r["final_payable"], "officer": r["officer"],
                 "decided_at": r["decided_at"], "push_state": r["push_state"], "error": r["error"],
-                "network": None if r["network"] is None else bool(r["network"]), "legal_hold": bool(r["legal_hold"]), "purged": r["purged_at"] is not None}
+                "network": None if r["network"] is None else bool(r["network"]), "care": r["care"], "legal_hold": bool(r["legal_hold"]), "purged": r["purged_at"] is not None}
 
     @app.api_route("/api/work", methods=["GET", "POST"])           # GET as well: that is what Vercel Cron sends
     def work(user_agent: str = Header(default="")):
@@ -718,13 +728,21 @@ def create_app(settings: Settings | None = None, ctx: Context | None = None, sta
     @app.get("/api/evals")
     def evals():
         out = {}
-        for key, name in (("gold", "latest.json"), ("stress", "stress.json"), ("reject", "reject.json")):
+        for key, name in (("gold", "latest.json"), ("stress", "stress.json"), ("reject", "reject.json"), ("change_request", "change_request.json")):
             f = ROOT / "evals" / "reports" / name
             out[key] = json.loads(f.read_text()) if f.exists() else None
         return out
 
     @app.post("/api/claims/{claim_id}/retry")
     def retry_claim(claim_id: str, who: str = Depends(officer)):
+        return _run_again(claim_id, who)
+
+    @app.post("/api/claims/{claim_id}/network")
+    def set_network(claim_id: str, body: NetworkIn, who: str = Depends(officer)):
+        """An officer says whether the hospital is in the network (clause 1.2). The claim is calculated again; its pages are not read again."""
+        return _run_again(claim_id, who, body.network)
+
+    def _run_again(claim_id: str, who: str, network: bool | None = None):
         c = C()
         r = c.repo.get_claim(claim_id)
         if not r:
@@ -733,8 +751,12 @@ def create_app(settings: Settings | None = None, ctx: Context | None = None, sta
             raise HTTPException(409, "claim is still being processed")
         if r["final_decision"] and r["officer"] != AUTO_OFFICER:
             raise HTTPException(409, "an officer has already decided this claim")
-        c.repo.enqueue(claim_id, r["policy_number"], json.loads(r["files"]), "retry", None if r["network"] is None else bool(r["network"]))
-        c.repo.audit(claim_id, who, "officer.retried", {"previous_status": r["status"]})
+        c.repo.enqueue(claim_id, r["policy_number"], json.loads(r["files"]), "retry", network if network is not None else None if r["network"] is None else bool(r["network"]))
+        if network is None:
+            c.repo.audit(claim_id, who, "officer.retried", {"previous_status": r["status"]})
+        else:
+            c.repo.audit(claim_id, who, "officer.network_set", {"network": network, "before": None if r["network"] is None else bool(r["network"]),
+                                                                "previous": {"decision": r["decision"], "payable": r["payable"]}})
         return {"claim_id": claim_id, "status": "queued"}
 
     @app.get("/api/audit/verify")

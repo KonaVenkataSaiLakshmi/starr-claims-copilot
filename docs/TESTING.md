@@ -11,6 +11,7 @@ TEST_PG_URL=postgresql://user@localhost/starr pytest -q # the same, plus the Pos
 python evals/run_evals.py --pack <claims pack>          # gold set (20 labelled claims) -> evals/reports/latest.json
 python evals/stress.py --pack <claims pack>             # degraded / tampered variants  -> evals/reports/stress.json
 python evals/reject.py --pack <claims pack>             # rejections and the limits around them -> evals/reports/reject.json
+python evals/change_request.py                         # policy year 2027, before and after, and bills that must add up -> evals/reports/change_request.json
 python scripts/bench_db.py --claims 200000 --audit 400000   # DB scale (needs DATABASE_URL, PostgreSQL)
 ```
 

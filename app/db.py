@@ -107,9 +107,10 @@ _V9 = ["""CREATE TABLE IF NOT EXISTS tickets(ticket_id TEXT PRIMARY KEY, claim_i
        "CREATE UNIQUE INDEX IF NOT EXISTS tickets_one_open ON tickets(claim_id) WHERE status='open'",          # a claim has at most one open ticket
        "CREATE INDEX IF NOT EXISTS tickets_status ON tickets(status, created)"]
 _V10 = ["ALTER TABLE claims ADD COLUMN network INTEGER"]                             # network hospital (clause 1.2): 1 yes, 0 no, NULL not told
+_V11 = ["ALTER TABLE claims ADD COLUMN care TEXT"]                                   # inpatient | daycare; NULL = processed before this was recorded
 MIGRATIONS: list[tuple[int, str]] = [(1, "base schema"), (2, "intake sessions + relay cursor"), (3, "patient lookup index"),
                                      (4, "prescription knowledge base"), (5, "per-page text table"), (6, "policy lookup index"), (7, "database blob store"),
-                                     (8, "clause reviews to finish"), (9, "support tickets"), (10, "network hospital")]
+                                     (8, "clause reviews to finish"), (9, "support tickets"), (10, "network hospital"), (11, "day care or inpatient")]
 
 
 class _Tx:
@@ -216,7 +217,7 @@ class Repo:
                 if version in have:
                     continue
                 ddls = {1: _TABLES + [_AUDIT["pg" if self.pg else "sqlite"]] + _INDEXES,
-                        2: _V2, 3: _V3, 4: _V4, 5: _V5, 6: _V6, 8: _V8, 9: _V9, 10: _V10, 7: [d.replace("%BYTES%", "BYTEA" if self.pg else "BLOB") for d in _V7]}[version]
+                        2: _V2, 3: _V3, 4: _V4, 5: _V5, 6: _V6, 8: _V8, 9: _V9, 10: _V10, 11: _V11, 7: [d.replace("%BYTES%", "BYTEA" if self.pg else "BLOB") for d in _V7]}[version]
                 for ddl in ddls:
                     t.x(ddl)
                 t.x("INSERT INTO schema_version VALUES(?,?,?)", (version, name, time.time()))
@@ -234,7 +235,7 @@ class Repo:
                      progress='{}', attempts=0, error=NULL, files=excluded.files, received_at=excluded.received_at, day=excluded.day,
                      started_at=NULL, finished_at=NULL, next_run=0, lease_until=0, result=NULL, analysis_key=NULL, member=NULL,
                      decision=NULL, payable=NULL, billed=NULL, cost_inr=NULL, lane=NULL, lane_rank=NULL, patient=NULL,
-                     final_decision=NULL, final_payable=NULL, officer=NULL, decided_at=NULL, push_state=NULL, purged_at=NULL, review_due=NULL, network=excluded.network""",
+                     final_decision=NULL, final_payable=NULL, officer=NULL, decided_at=NULL, push_state=NULL, purged_at=NULL, review_due=NULL, care=NULL, network=excluded.network""",
                 (claim_id, policy_number, source, json.dumps(files), now, time.strftime("%Y-%m-%d", time.localtime(now)), None if network is None else int(network)))
             t.xmany("INSERT INTO claim_files VALUES(?,?) ON CONFLICT DO NOTHING",
                     [(claim_id, f[5:]) for f in files if f.startswith("blob:")])
@@ -282,11 +283,11 @@ class Repo:
             self._kb_write(t, claim_id, analysis)
             self._kb_pages_write(t, claim_id, analysis)
             t.x("""UPDATE claims SET status='ready', step='ready', result=?, analysis_key=?, member=?, rules_version=?, decision=?, payable=?,
-                   billed=?, cost_inr=?, lane=?, lane_rank=?, patient=?, finished_at=?, error=NULL, timings=?, lease_until=0
+                   billed=?, cost_inr=?, lane=?, lane_rank=?, patient=?, finished_at=?, error=NULL, timings=?, care=?, lease_until=0
                    WHERE claim_id=?""",
                 (json.dumps(result), key, json.dumps(member), rules_version, result["decision"], result["payable_amount"],
                  float(f.get("total_billed") or 0), float((timings.get("cost") or {}).get("total_inr", 0)), lane,
-                 LANE_RANK.get(lane, 9), f.get("patient_name"), time.time(), json.dumps(timings), claim_id))
+                 LANE_RANK.get(lane, 9), f.get("patient_name"), time.time(), json.dumps(timings), result.get("care"), claim_id))
 
     def review_later(self, claim_id: str, seconds: float) -> None:
         self._x("UPDATE claims SET review_due=? WHERE claim_id=? AND status='ready'", (time.time() + seconds, claim_id))
@@ -446,7 +447,7 @@ class Repo:
         return "failed"
 
     _LIGHT = ("claim_id, policy_number, status, step, progress, error, received_at, finished_at, decision, payable, billed, lane, "
-              "patient, final_decision, final_payable, officer, decided_at, push_state, legal_hold, purged_at, network, rules_version")
+              "patient, final_decision, final_payable, officer, decided_at, push_state, legal_hold, purged_at, network, care, rules_version")
 
     # The officer's queue filters. Each is served by a partial index, so decided history never slows them.
     VIEWS = {

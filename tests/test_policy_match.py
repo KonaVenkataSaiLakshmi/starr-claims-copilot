@@ -35,7 +35,7 @@ def test_a_difference_is_found_and_a_misreading_is_not(monkeypatch, filed, print
 
 
 def test_the_wrong_policy_can_neither_approve_nor_reject():
-    cfg = load_config(ROOT / "rules")
+    cfg = load_config(ROOT / "rules", "v2026.1")
     for reject in (None, "Within the waiting period"):
         adj = Adjudication("smart", "inpatient", D(100), D(0) if reject else D(100), [], [], [], reject, "3.1" if reject else None, ["policy_match"])
         assert decide(adj, [], cfg, D(100))[0] == "query"

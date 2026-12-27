@@ -16,7 +16,7 @@ from app.policy import load_policies
 from app.rules import Adjudication, Member, adjudicate, decide, detect_claim_type, load_config, text_matches, why_a_person
 
 ROOT = Path(__file__).resolve().parents[1]
-CFG = load_config(ROOT / "rules")
+CFG = load_config(ROOT / "rules", "v2026.1")
 
 
 # ---------------------------------------------------------------- decisions

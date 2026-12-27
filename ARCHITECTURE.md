@@ -292,13 +292,14 @@ flowchart LR
     CI -->|fail| STOP["Nothing is deployed"]
 ```
 
-| Measure | Last run (`evals/reports`, rules 2026-12-23.v3) |
+| Measure | Last run (`evals/reports`, rules v2026.1; change request v2027.1) |
 |---|---|
 | Fully correct claims | 20 of 20 |
 | Field F1 / decision accuracy | 1.00 / 1.00 (6 approve, 12 partial, 2 query) |
 | Payable amount | exact on all 20 |
 | Fraud signals | precision 1.00, recall 1.00 (2 true, 0 false) |
 | Rejections | 14 of 14: 8 that must be rejected (clauses 3.1, 3.2, 5.2) and 6 just past a limit or exempt that must not. The labelled claims contain no rejection |
+| Change request (policy year 2027) | 14 of 14 drawn claims, 5 of 14 with the 2026 rules; bills that must add up 6 of 6 |
 | Stress variants | 23 of 23: blur, rotation, compression, noise, duplicates, changed totals, names, ages and dates |
 | Time per claim | mean 8.2 s, 95% within 10.2 s; Tesseract on a laptop that was also running other tests |
 | Computing cost per claim | ₹0.025 on average, without the language model |
@@ -386,7 +387,7 @@ erDiagram
 | Analysis record | `analysis/<claim>.json.gz` (fields, evidence, page text) | kept with the claim |
 | Thumbnail | `thumbs/…` (360 px JPEG) | cache |
 
-Schema changes are versioned migrations (currently 9), applied under an advisory lock so replicas can start together.
+Schema changes are versioned migrations (currently 11), applied under an advisory lock so replicas can start together.
 
 **Audit.** One global hash chain (`hash = H(prev_hash, event)`), appended under an advisory lock; `/api/audit/verify` walks it incrementally from checkpoints. Editing any past event breaks every later hash.
 
@@ -490,6 +491,7 @@ Sizing for the brief: about 1,330 claims and 33,000 pages a day, roughly 55 clai
 | `policy.py`, `rules.py`, `outcome.py`, `rules/*.yaml` | clause parsing, `Decimal` engine, versioned config, FULL/PARTIAL/REJECT outcome |
 | `graph.py`, `pipeline.py` | LangGraph workflow, worker threads, serverless `drive()` |
 | `soap.py`, `mock_core.py` | adapter and a fault-injecting mock core |
+| `reconcile.py` | do the numbers agree: lines and printed total, room rent and rate x days, copies of a bill, the calculation with itself |
 | `db.py` | `Repo` on SQLite or PostgreSQL: migrations, leased queue, registry, audit chain, outbox, aggregates |
 | `storage.py`, `pages.py` | object stores (local, S3, database), content-addressed keys, OCR cache, page re-render |
 | `assistant.py`, `skills*.py`, `intake.py`, `report.py`, `citations.py` | assistant, entity retrieval, claimant chat, evidence pack, citation check |

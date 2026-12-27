@@ -1,5 +1,39 @@
 # Changelog
 
+## Change request: policy year 2027, and bills that must add up (27 Dec, rules v2026.1 and v2027.1)
+**Rules by admission date.** `v2026.1` judges admissions before 1 January 2027 and `v2027.1` those from that day, whenever the claim is run. `RULES_SELECTION=admission_date` is now the default; `RULES_VERSION=v2026.1` switches the 2027 rules off. Amounts for 2026 admissions are unchanged: v2026.1 is 2026-12-23.v3 plus the claim type label.
+
+**New in v2027.1**
+- **Day care claims** have no room rent limit (4.1) and no proportionate deduction (4.2). Everything else applies: waiting periods, non-payable items, the cataract sub-limit, co-pay. A claim is day care when the discharge summary says so or the patient left on the day of admission. A claim called day care with a stay of more than one night is confirmed by a person.
+- **A hospital outside the network** adds 15% co-pay. Percentages are added to the co-pay in 6.1 and limited to 30% together: a senior member pays 30%, not 35%. When nobody said whether the hospital is in the network, the claim is a query.
+- The two rules are cited as CR-1 and CR-2 with their own text, because they are not in the policy wordings.
+
+**Claim type and network.** The test hook returns `claim_type` (`inpatient` or `daycare`). The queue and claim screen show it, and an officer can set the network there; the claim is then calculated again and the change is in the audit trail.
+
+**Bills must add up.** Reading every figure right is not enough if nobody compares them:
+
+| Gap | Now |
+|---|---|
+| The printed total was not read, so the lines were checked against nothing | query, missing fact `bill_total` |
+| Room rent is not the daily rate x days | the line is read again; if it stays, query, `room_charge` |
+| With two bills in a claim, only the first was in the amount billed | every bill counts, repeat copies once |
+| Two copies of a bill with different totals | query, `bill_copies` |
+| The calculation's own lines and totals | checked after every deduction, `calculation` |
+
+Each check is listed on the claim screen under "Do the numbers agree?" and in the report.
+
+**Chats.** Both officer chats now answer "what if the room was 10000 per day?" (the floating one said "I don't know"), what-if for day care and the network, "is this day care?" and "do the numbers add up?". "How many claims are waiting?" is no longer taken for a medicine search.
+
+**Measured** with `evals/change_request.py`, made-up claims read by real OCR:
+
+| | Before (2026 rules) | After |
+|---|---|---|
+| Change request cases right | 5 of 14 | 14 of 14 |
+| Mean error in the payable amount | ₹5,576.92 | ₹0 |
+| Bills that must add up | not measured | 6 of 6 |
+
+The labelled claims stay at 20 of 20, rejections at 14 of 14 and stress at 23 of 23. No decision changed on them, and the new checks raise nothing on the 60 claims of the pack beyond the three altered totals already found.
+
 ## Policy number checked against the documents (24 Dec)
 - **A claim filed under one policy with another policy's papers was calculated on the wrong cover.** The policy number on the bill and the ID card is now compared with the one the claim was filed under. A difference is read a second time, and if it stays the claim is a query for an officer: it is neither approved nor rejected. The reason names both numbers and the page.
 - It is a missing fact, not a fifth fraud signal, so the test hook's reply keeps its exact form. A number that is not printed clearly raises nothing. No false alarm on the 60 claims of the pack.

@@ -62,6 +62,7 @@ class EvalResult(BaseModel):
     payable_amount: int | float
     fields: ClaimFields
     fraud_flags: list[FraudCode]
+    claim_type: Literal["inpatient", "daycare"]
 
 
 class EvalStatus(BaseModel):

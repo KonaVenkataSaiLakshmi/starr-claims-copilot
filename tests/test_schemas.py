@@ -24,11 +24,12 @@ def test_declared_amounts_are_bounded_decimals():
 
 def test_eval_contract_is_enforced():
     ok = {"status": "ready", "result": {"decision": "partial", "payable_amount": 1200, "fields": {"patient_name": "A", "admission_date": "2026-11-17",
-          "discharge_date": "2026-11-23", "diagnosis": "Dengue fever", "total_billed": 1500.0}, "fraud_flags": ["duplicate_bill"]}}
+          "discharge_date": "2026-11-23", "diagnosis": "Dengue fever", "total_billed": 1500.0}, "fraud_flags": ["duplicate_bill"], "claim_type": "inpatient"}}
     assert EvalStatus.model_validate(ok).result.decision.value == "partial"
     for bad in ({"status": "ready"},                                                    # ready without a result
                 {"status": "ready", "result": {**ok["result"], "decision": "maybe"}},    # unknown decision
                 {"status": "ready", "result": {**ok["result"], "fraud_flags": ["vibes"]}},
+                {"status": "ready", "result": {**ok["result"], "claim_type": "outpatient"}},
                 {"status": "done"}):
         with pytest.raises(ValidationError):
             EvalStatus.model_validate(bad)

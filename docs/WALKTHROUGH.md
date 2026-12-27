@@ -117,10 +117,11 @@ The LLM reads the deciding clauses as a second reader, words explanations and an
 
 **3. How was the change request handled?**
 
-No change request had been received by 23 December 2026: there was none in the sandbox or the claims pack. The system is prepared for one, and the change was rehearsed:
+It brought new rules for admissions from 1 January 2027: day care claims without a room rent limit, and 15% more co-pay outside the network with all co-pay limited to 30%.
 
-1. Copy the rules file to a new dated version, then add the claim type or co-pay with its clause. The old version stays as it was.
-2. Add test claims for the new rule and run the evaluations again, before and after.
-3. Record the result in the changelog and deploy. Older claims keep the version they were decided with.
+1. The change is a new rules file, `v2027.1`. The admission date picks the file, so a 2026 claim gives the same amount whenever it is run.
+2. The engine learned three things the file can now switch on: a day care claim type, clauses that are waived for it, and co-pays that are added and limited.
+3. 14 claims were drawn as page images and read by real OCR: 5 were right with the old rules and 14 with the new ones. The 20 labelled claims did not change.
+4. `RULES_VERSION=v2026.1` switches it off. Older claims keep the version they were decided with.
 
-`tests/test_change_request.py` does step 1 with a new claim type and a new co-pay. [Full steps](CHANGE_REQUESTS.md)
+A bill can be read perfectly and still be wrong, so the numbers are also compared with each other: lines with the printed total, room rent with rate x days, the calculation with itself. What does not agree goes to a person. [Full steps](CHANGE_REQUESTS.md)

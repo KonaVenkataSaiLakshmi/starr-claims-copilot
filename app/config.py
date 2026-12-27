@@ -52,7 +52,7 @@ class Settings:
     data_dir: Path = field(default_factory=_data_dir)
     policies_dir: Path = field(default_factory=lambda: Path(os.getenv("POLICIES_DIR", ROOT / "policies")))
     rules_dir: Path = field(default_factory=lambda: Path(os.getenv("RULES_DIR", ROOT / "rules")))
-    rules_selection: str = field(default_factory=lambda: os.getenv("RULES_SELECTION", "latest"))   # latest | admission_date
+    rules_selection: str = field(default_factory=lambda: os.getenv("RULES_SELECTION", "admission_date"))   # admission_date | latest
     rules_version: str = field(default_factory=lambda: os.getenv("RULES_VERSION", "latest"))
     officer_token: str = field(default_factory=lambda: os.getenv("OFFICER_TOKEN", ""))
     enable_eval_api: bool = field(default_factory=lambda: _b("ENABLE_EVAL_API"))
@@ -126,6 +126,11 @@ class Settings:
     @property
     def effective_database(self) -> str:
         return self.database_url or str(self.data_dir / "claims.db")
+
+    @property
+    def rule_mode(self) -> str:
+        """A pinned RULES_VERSION (for example v2026.1, to switch the 2027 rules off) judges every claim, whatever its date."""
+        return self.rules_selection if self.rules_version == "latest" else "latest"
 
     @property
     def azure_configured(self) -> bool:

@@ -5,8 +5,9 @@ Order of operations (each step leaves a trace entry an officer can audit):
   2. room rent capped at the plan limit (4.1)  -> room line limited to limit x days
   3. proportionate deduction (4.2)             -> nursing/doctor/surgeon/anaesthetist/OT x (limit / rate)
   4. claim-type sub-limits (4.3 cataract ...)  -> cap on the claim total after deductions
-  5. co-payment (6.1)                          -> % off what is left, after all other deductions
+  5. co-payment (6.1 + rules file)             -> percentages added, limited to max_copay_pct, then taken off what is left
   6. sum-insured ceiling (1.3)
+A day care claim skips steps 2 and 3 when the rules file in force waives them (admissions from 1 January 2027).
 Waiting periods (3.1/3.2) and exclusions (5.2) make the claim non-payable (reject).
 All arithmetic is Decimal; only the final claim total is rounded (half-up) to whole rupees.
 """
@@ -68,6 +69,9 @@ class Adjudication:
     reject_clause: str | None = None
     missing_facts: list[str] = field(default_factory=list)
     age_at_admission: int | None = None
+    care: str = "inpatient"                 # inpatient | daycare
+    care_reason: str = ""
+    waived: list[str] = field(default_factory=list)      # policy clauses that do not apply to this claim
 
 
 def rnd(x: Decimal) -> Decimal:
@@ -112,11 +116,12 @@ MODEL_DEFAULTS = {"review_sections": ["3", "4", "5", "6"], "disagreement_leaves_
 _MATCH = {"keywords", "match", "weak", "unless"}
 _ALLOWED = {
     "rules file": {"version", "effective_from", "summary", "proportional_categories", "non_payable_categories", "decision", "claim_types", "accident_keywords",
-                   "excluded_keywords", "accident", "excluded", "extra_copay_rules", "model"},
+                   "excluded_keywords", "accident", "excluded", "extra_copay_rules", "max_copay_pct", "day_care", "model"},
     "decision": {"approve_if_payable_ratio_at_least", "approve_cuts_allowed", "auto_decide", "auto_decide_max_inr"},
     "claim type": {"id", "sublimit_clause", "eyes_default", "specific_waiting"} | _MATCH,
     "co-pay rule": {"id", "clause", "pct", "when", "text"},
     "co-pay condition": {"plan", "claim_type", "min_age", "max_age", "network"},
+    "day care": {"match", "unless", "same_day", "waives", "clause", "text"},
     "model": set(MODEL_DEFAULTS), "accident": _MATCH, "excluded": _MATCH,
 }
 
@@ -148,6 +153,11 @@ def _load(path: Path) -> dict:
         check("co-pay condition", r.get("when") or {})
         if (t := (r.get("when") or {}).get("claim_type")) and t not in ids:
             raise ValueError(f"{path.name}: co-pay rule {r['id']} names an unknown claim type: {t}")
+    check("day care", care := cfg.get("day_care") or {})
+    if care.get("waives") and not (care.get("clause") and care.get("text")):
+        raise ValueError(f"{path.name}: day_care waives clauses, so it needs a clause id and a text to cite")
+    if not 0 < Decimal(str(cfg.get("max_copay_pct", 100))) <= 100:
+        raise ValueError(f"{path.name}: max_copay_pct must be between 0 and 100")
     for k in ("accident", "excluded", "model"):
         check(k, cfg.get(k) or {})
     cfg["model"] = {**MODEL_DEFAULTS, **(cfg.get("model") or {})}
@@ -171,11 +181,11 @@ def load_all_configs(rules_dir: Path) -> list[dict]:
 
 
 def pick_config(configs: list[dict], default: dict, admission: str | None, mode: str) -> dict:
-    """`latest`: every claim is judged by the newest rules (a scope change applies to claims received from now on).
-    `admission_date`: the version in force on the admission date, so an old claim keeps its old rules."""
-    d = parse_iso(admission) if admission else None
-    if mode != "admission_date" or d is None:
+    """`admission_date`: the version in force on the admission date, so an old claim keeps its old rules whenever it is run. A claim
+    whose date is not known (it becomes a query) gets the version in force today. `latest`: every claim gets `default`."""
+    if mode != "admission_date":
         return default
+    d = parse_iso(admission) or date.today()
     live = [c for c in configs if (parse_iso(str(c.get("effective_from", "2000-01-01"))) or date.min) <= d]
     return live[-1] if live else configs[0]
 
@@ -211,6 +221,19 @@ def detect_claim_type(cfg: dict, diagnosis: str | None, procedure: str | None) -
     return next(ct for ct in cfg["claim_types"] if ct["id"] == "inpatient")
 
 
+def detect_care(cfg: dict, text: str, admission: str | None, discharge: str | None) -> tuple[str, str]:
+    """-> ("daycare" | "inpatient", why). `text` is the discharge summary with the diagnosis and procedure."""
+    rule = cfg.get("day_care") or {}
+    if rule.get("match"):
+        said = re.sub(rule["unless"], " ", text, flags=re.I) if rule.get("unless") else text
+        if m := re.search(rule["match"], said, re.I):
+            return "daycare", f'the discharge summary says "{" ".join(m.group(0).split())}"'
+    adm, dis = parse_iso(admission), parse_iso(discharge)
+    if rule.get("same_day") and adm and adm == dis:
+        return "daycare", "admitted and discharged on the same day"
+    return "inpatient", ""
+
+
 def adjudicate(
     *,
     items: list[dict],               # [{label, category, amount(Decimal), evidence}]
@@ -225,6 +248,7 @@ def adjudicate(
     cfg: dict,
     eyes: int = 1,
     network: bool | None = None,     # network hospital (clause 1.2); None = not told
+    care: tuple[str, str] = ("inpatient", ""),      # from detect_care
 ) -> Adjudication:
     billed = sum((i["amount"] for i in items), Decimal(0))
     ct = detect_claim_type(cfg, diagnosis, procedure)
@@ -232,6 +256,9 @@ def adjudicate(
     trace: list[str] = []
     cited: set[str] = set()
     missing = list(member.missing)
+    dc = cfg.get("day_care") or {}
+    waived = list(dc.get("waives") or []) if care[0] == "daycare" else []
+    about = {"care": care[0], "care_reason": care[1], "waived": waived}
     if not items or billed <= 0:                       # an unread bill is unknown, not worth zero
         missing.append("bill_amounts")
 
@@ -240,7 +267,7 @@ def adjudicate(
     if pol is None:
         return Adjudication(member.plan, ct["id"], billed, Decimal(0), lines,
                             ["Plan unknown: cannot apply policy wording"], [], None, None,
-                            missing + ["plan"], None)
+                            missing + ["plan"], None, **about)
     si = member.sum_insured
     adm, dis = parse_iso(admission), parse_iso(discharge)
     age = None
@@ -283,7 +310,7 @@ def adjudicate(
             ln.payable, ln.reasons, ln.clauses = Decimal(0), [reject_reason + f" (clause {reject_clause})"], [reject_clause]
         trace.append(f"Not payable: {reject_reason} [clause {reject_clause}]")
         return Adjudication(pk, ct["id"], billed, Decimal(0), lines, trace, sorted(cited, key=_clause_key),
-                            reject_reason, reject_clause, missing, age)
+                            reject_reason, reject_clause, missing, age, **about)
 
     # ---- 1. non-payable items (5.1)
     nonpay = set(cfg["non_payable_categories"])
@@ -300,7 +327,12 @@ def adjudicate(
     # ---- 2/3. room rent limit and proportionate deduction (4.1, 4.2)
     ratio = Decimal(1)
     rate, days, rtype = room.get("rate"), room.get("days"), room.get("type", "normal")
-    if rate and days and si is not None:
+    if waived:
+        cited.add(dc["clause"])
+        trace.append(f"{dc['clause']}: day care claim ({care[1]}): the room rent limit and proportionate deduction do not apply")
+        if si is None:
+            missing.append("sum_insured")
+    elif rate and days and si is not None:
         n_lim, i_lim = pol.room.limits(si)
         limit = i_lim if rtype == "icu" else n_lim
         trace.append(f"4.1: {rtype} room limit INR {limit.quantize(Q2)}/day vs charged INR {rate}/day")
@@ -344,7 +376,6 @@ def adjudicate(
     if network is False:
         trace.append("1.2: the hospital is not a network hospital")
     # ---- 5. co-pay (6.1 + any config rules)
-    pct = Decimal(0)
     applied: list[tuple[str, Decimal]] = []
     if pol.copay_pct and (pol.copay_min_age is None or (age is not None and age >= pol.copay_min_age)):
         applied.append(("6.1", pol.copay_pct))
@@ -366,17 +397,21 @@ def adjudicate(
         if w.get("network") is not None and network is not w["network"]:
             continue
         applied.append((rule.get("clause", rule["id"]), Decimal(str(rule["pct"]))))
-    for clause, p in applied:
-        new_total = rnd(total * (Decimal(100) - p) / Decimal(100))
+    if applied:                                        # the percentages are added, limited, and taken off once
+        fmt = lambda p: format(p.normalize(), "f") + "%"
+        asked, limit = sum((p for _, p in applied), Decimal(0)), Decimal(str(cfg.get("max_copay_pct", 100)))
+        pct, ids = min(asked, limit), " + ".join(c for c, _ in applied)
+        how = f"{fmt(pct)}" if len(applied) == 1 and pct == asked else (
+            f"{fmt(pct)} ({' + '.join(fmt(p) for _, p in applied)}" + (f" = {fmt(asked)}, limited to {fmt(limit)})" if pct < asked else ")"))
+        new_total = rnd(total * (Decimal(100) - pct) / Decimal(100))
         scale_lines(lines, new_total)
         for ln in lines:
             if ln.payable > 0:
-                ln.reasons.append(f"Co-pay {format(p.normalize(), 'f')}% (clause {clause})")
-                ln.clauses.append(clause)
+                ln.reasons.append(f"Co-pay {how} (clause {ids})")
+                ln.clauses += [c for c, _ in applied]
         total = new_total
-        cited.add(clause)
-        trace.append(f"{clause}: co-pay {format(p.normalize(), 'f')}% applied after all other deductions")
-        pct += p
+        cited.update(c for c, _ in applied)
+        trace.append(f"{ids}: co-pay {how} applied after all other deductions")
 
     # ---- 6. sum insured ceiling
     if si is not None and total > si:
@@ -387,7 +422,7 @@ def adjudicate(
 
     payable = rnd(total)
     return Adjudication(pk, ct["id"], billed, payable, lines, trace, sorted(cited, key=_clause_key),
-                        None, None, missing, age)
+                        None, None, missing, age, **about)
 
 
 def decide(adj: Adjudication, fraud_flags: list[str], cfg: dict, billed_total: Decimal) -> tuple[str, str]:
@@ -407,9 +442,9 @@ def decide(adj: Adjudication, fraud_flags: list[str], cfg: dict, billed_total: D
     allowed = cfg["decision"].get("approve_cuts_allowed")
     other = sorted({c for ln in adj.lines if ln.payable < ln.billed for c in ln.clauses} - set(allowed), key=_clause_key) if allowed is not None else []
     if billed_total > 0 and adj.payable / billed_total >= thr and not other:
-        return "approve", "Payable as per policy"
+        return "approve", "Payable as per policy" + ("; day care claim, no room rent limit" if adj.waived else "")
     return "partial", "; ".join(
-        t.split(": ", 1)[1] if ": " in t else t for t in adj.trace if t[:3] in {"4.2", "4.3", "6.1"} or t.startswith("5.1")
+        t.split(": ", 1)[1] if ": " in t else t for t in adj.trace if t[:3] in {"4.2", "4.3", "6.1"} or t.startswith(("5.1", "CR-"))
     ) or "Payable as per policy"
 
 
@@ -430,7 +465,7 @@ def review_reasons(decision: str, reject_clause: str | None, review: dict) -> li
 
 
 def why_a_person(decision: str, adj: Adjudication, cfg: dict, *, billed: Decimal, review: dict, assisted: list, member_source: str,
-                 latin: bool, flags: list, orders: list | None = None) -> list[str]:
+                 latin: bool, flags: list, orders: list | None = None, nights: int | None = None) -> list[str]:
     """Reasons a person must decide this claim. Empty = the officer agent may confirm the recommendation itself.
     Two readers must agree: the rules engine and the model's clause review. The model alone can never cause a decision."""
     allowed, cap = cfg["decision"].get("auto_decide") or [], cfg["decision"].get("auto_decide_max_inr")
@@ -443,6 +478,8 @@ def why_a_person(decision: str, adj: Adjudication, cfg: dict, *, billed: Decimal
         why.append(f"page {orders[0]['page']} has text that {orders[0]['meaning']}: “{orders[0]['quote'][:90]}”")
     if adj.missing_facts:
         why.append("a needed fact is missing")
+    if adj.waived and nights is not None and nights > 1:
+        why.append(f"the papers say day care, but the stay is {nights} nights")
     if member_source != "soap":
         why.append("the policy was not confirmed by the core system")
     if assisted:

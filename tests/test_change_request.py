@@ -40,7 +40,7 @@ def test_new_file_adds_claim_type_and_copay_without_touching_v1(tmp_path):
 
 
 def test_copay_can_depend_on_the_network_hospital(tmp_path):
-    cfg = load_config(ROOT / "rules")
+    cfg = load_config(ROOT / "rules", "v2026.1")
     plain = run(cfg, "Dengue fever", False)
     assert plain.payable == run(cfg, "Dengue fever", True).payable and any("not a network hospital" in t for t in plain.trace)     # no such rule yet
     new = {**cfg, "extra_copay_rules": [{"id": "non-network", "clause": "CR-2", "pct": 10, "when": {"network": False}}]}

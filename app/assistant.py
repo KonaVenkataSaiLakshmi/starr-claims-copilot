@@ -27,7 +27,8 @@ admitted admission discharged discharge diagnosis treatment treated hospital hos
 covered coverage eligible outcome verdict recommendation officer agent please can could would should
 report reports audit audits receipt receipts document documents file files claim claims fraud flag flags signal signals confidence policy clause
 calculation calculations payable deduction deductions summary status history trail details detail patient patients member latest recent oldest newest
-last first second third next previous one ones all any only just more less ok okay yes no thanks thank mr mrs ms shri smt dr and's""".split())
+last first second third next previous one ones all any only just more less ok okay yes no thanks thank mr mrs ms shri smt dr and's
+if suppose hypothetical network outside inside inpatient daycare day care per icu smart senior age aged type books balance balances reconcile reconciled numbers total totals add adds up""".split())
 PRON = re.compile(r"\b(he|she|him|her|his|hers|they|them|their|this|that|same|it|its|the claim|this claim|that one|there)\b", re.I)
 ORD = {"first": 0, "1st": 0, "second": 1, "2nd": 1, "third": 2, "3rd": 2, "latest": 0, "newest": 0, "recent": 0, "oldest": -1, "last": -1}
 

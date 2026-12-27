@@ -60,10 +60,12 @@ Full design: [ARCHITECTURE.md](ARCHITECTURE.md)
 |---|---|
 | **Accuracy** (20 labelled claims) | 20 of 20 fully right: fields, decision, payable to the rupee, fraud signals |
 | **Rejections** (14 cases around the policy limits) | 14 of 14: 8 rejected, 6 rightly not |
+| **Change request** (14 drawn claims, real OCR) | 14 of 14; 5 of 14 with the old rules |
+| **Bills that must add up** (6 drawn claims) | 6 of 6 |
 | **Robustness** (23 blurred, rotated or tampered copies) | 23 of 23 |
 | **Scale** | 395 claims an hour with one worker; about 230 are needed for 40,000 a month in office hours |
 | **Cost** | ₹0.025 of computing per claim, without the language model |
-| **Tests** | 429, on SQLite and PostgreSQL, none skipped |
+| **Tests** | 491, on SQLite and PostgreSQL, none skipped |
 | **Runs on** | Docker Compose, a single container, or Vercel |
 
 ## Feature status
@@ -76,7 +78,7 @@ Full design: [ARCHITECTURE.md](ARCHITECTURE.md)
 | M4 | Duplicate bills, impossible dates, wrong totals, name or age mismatch | Done |
 | M5 | Officer workbench: queue, source pages, override with reason, turnaround | Done |
 | M6 | SOAP core: sessions, retries, no double payment, reconciling | Done with the sandbox core |
-| M7 | Change request: new claim type and co-pay rule | **Not applied yet.** The rules file, tests and steps are ready and rehearsed |
+| M7 | Change request: policy year 2027 (day care, co-pay outside the network) | Done: rules by admission date, 14 of 14 test claims, 5 of 14 before |
 | G1, G2 | Repeatable evaluations; audit trail | Done |
 | Bonus | Officer chatbot on one claim; Docker Compose | Done |
 | Bonus | Hindi | Partial: printed is read and always checked by a person; handwritten is not supported |
@@ -293,8 +295,8 @@ cp .env.example .env          # then fill in the values you need
 | **Decisions** | | |
 | `CORE_FALLBACK` | `query` | when the core gives no member data: `query`, or `assume_eligible` for a local demo only |
 | `SOAP_PUSH_DECISIONS` | `true` | send decisions to the core |
-| `RULES_VERSION` | `latest` | rules file to use |
-| `RULES_SELECTION` | `latest` | `admission_date` uses the rules in force on the admission date |
+| `RULES_VERSION` | `latest` | a named version judges every claim, e.g. `v2026.1` switches the 2027 rules off |
+| `RULES_SELECTION` | `admission_date` | rules in force on the admission date; `latest` = the newest file for every claim |
 | **Reading** | | |
 | `OCR_ENGINE` | empty | `tesseract` or `azure`; empty = Azure when its keys are set |
 | `OCR_LANGS` | `eng` | Tesseract languages |
@@ -337,9 +339,10 @@ curl $HOST/api/eval/claims/C1/status
 # {"status":"queued|processing|ready|failed",
 #  "result":{"decision":"approve|partial|reject|query","payable_amount":35700,
 #            "fields":{"patient_name","admission_date","discharge_date","diagnosis","total_billed"},
-#            "fraud_flags":["duplicate_bill|impossible_dates|total_mismatch|name_age_mismatch"]}}
+#            "fraud_flags":["duplicate_bill|impossible_dates|total_mismatch|name_age_mismatch"],
+#            "claim_type":"inpatient|daycare"}}
 ```
-`network` says whether the hospital is a network hospital (policy clause 1.2). It is stored with the claim, and a co-pay rule can depend on it. Downloads are http(s) only, size-limited, retried, and blocked from private addresses.
+`network` says whether the hospital is a network hospital (policy clause 1.2). It is stored with the claim. For admissions from 1 January 2027 a hospital outside the network adds 15% co-pay; when it is left out, an officer is asked. Downloads are http(s) only, size-limited, retried, and blocked from private addresses.
 
 <details><summary><b>Other endpoints</b></summary>
 
@@ -365,6 +368,7 @@ curl $HOST/api/eval/claims/C1/status
 pytest -q                                         # add TEST_PG_URL=postgresql://… for the PostgreSQL ones
 python evals/run_evals.py --pack <claims pack>    # the 20 labelled claims
 python evals/reject.py --pack <claims pack>       # rejections and the limits around them
+python evals/change_request.py                    # policy year 2027, and bills that must add up
 python evals/stress.py --pack <claims pack>       # blurred, rotated and tampered copies
 ```
 

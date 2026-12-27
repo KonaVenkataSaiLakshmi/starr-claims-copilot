@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @pytest.fixture(scope="module")
 def env():
-    return load_policies(ROOT / "policies"), load_config(ROOT / "rules")
+    return load_policies(ROOT / "policies"), load_config(ROOT / "rules", "v2026.1")
 
 
 def item(label, cat, amt):
@@ -86,5 +86,5 @@ def test_fraud_flag_forces_query(env):
 
 
 def test_rules_are_versioned_files():
-    cfg = load_config(ROOT / "rules")
-    assert cfg["version"].count(".v") == 1 and "extra_copay_rules" in cfg
+    cfg = load_config(ROOT / "rules", "v2026.1")
+    assert cfg["version"] == "v2026.1" and load_config(ROOT / "rules")["version"] == "v2027.1" and "extra_copay_rules" in cfg

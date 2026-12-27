@@ -24,14 +24,14 @@ from typing import Any, TypedDict
 from langgraph.graph import END, START, StateGraph
 from rapidfuzz import fuzz
 
-from . import fraud as fraud_mod
+from . import fraud as fraud_mod, reconcile
 from .claimdoc import analyze_files
 from .grounding import rank
-from .explain import ASKS_DECISION, ask
+from .explain import ASKS_DECISION, WHAT_IF, ask
 from .llm import NoLLM, Usage, locate_fields, review_claim
 from .policy import plan_key
 from .injection import scan
-from .rules import AUTO_OFFICER, Member, adjudicate, decide, parse_iso, pick_config, review_reasons, why_a_person
+from .rules import AUTO_OFFICER, Member, adjudicate, decide, detect_care, parse_iso, pick_config, review_reasons, why_a_person
 
 
 # =============================================================================== claim workflow
@@ -47,6 +47,7 @@ class ClaimState(TypedDict, total=False):
     ledger: list
     llm_usage: Usage
     review: dict
+    books: list
     assisted: list         # fields the model pointed to because the parser missed them
     bill_items: list
     orders: list           # text on the pages that tries to instruct the software (app/injection.py)
@@ -69,7 +70,7 @@ def _cite(pol, clause: str, cfg: dict) -> dict:
     """Policy clause, or a change-request rule from the rules file (its own `text` is the citation)."""
     if clause in pol.clauses:
         return pol.cite(clause)
-    for r in cfg.get("extra_copay_rules") or []:
+    for r in [*(cfg.get("extra_copay_rules") or []), {"id": None, **(cfg.get("day_care") or {})}]:
         if r.get("clause", r.get("id")) == clause:
             return {"clause": clause, "policy": f"Rules {cfg['version']}", "text": r.get("text", r.get("id", "")), "page": 0}
     return pol.cite(clause)
@@ -86,11 +87,16 @@ def _review_facts(s: "ClaimState", pol) -> dict:
     bill = s["ca"].bill
     room = {k: bill.fields[k].value for k in ("room_type", "room_rate", "room_days") if bill and k in bill.fields}
     return {"plan": pol.plan if pol else None, "diagnosis": f["diagnosis"]["value"], "procedure": f["procedure"]["value"],
-            "claim type": adj.claim_type, "admitted": adm, "discharged": dis, "first policy start date": start,
+            "claim type": adj.claim_type, "stay": "day care" if adj.care == "daycare" else "inpatient", "admitted": adm, "discharged": dis, "first policy start date": start,
             "days of cover before admission": (adm - start).days if adm and start else None,
             "months of cover before admission": (adm.year - start.year) * 12 + adm.month - start.month - (adm.day < start.day) if adm and start else None,
             "age at admission": adj.age_at_admission, "sum insured": m.sum_insured, "room type": room.get("room_type"),
             "room rent billed per day": room.get("room_rate"), "room days": room.get("room_days")}
+
+
+def _in_force(pol, waived: list[str]) -> dict[str, str]:
+    """The policy clauses that count for this claim: a day care claim may have some of them waived."""
+    return {c: t for c, t in pol.clauses.items() if c not in waived} if pol else {}
 
 
 def _comparable(adj) -> set[str] | None:
@@ -153,7 +159,7 @@ def finish_review(ctx) -> bool:
     todo, old = res["review_input"], res["clause_review"]
     cfg = next((c for c in ctx.all_cfgs if c["version"] == res["rules_version"]), ctx.cfg)
     pol = ctx.policies.get(res["plan"] or "")
-    explained, review, usage = review_claim(ctx.llm, res["ledger"], pol.clauses if pol else {}, todo["facts"], sections=cfg["model"]["review_sections"],
+    explained, review, usage = review_claim(ctx.llm, res["ledger"], _in_force(pol, res.get("waived_clauses") or []), todo["facts"], sections=cfg["model"]["review_sections"],
                                              compare=None if todo["compare"] is None else set(todo["compare"]))
     review["tries"] = old.get("tries", 0)
     again = _next_try(ctx, review)
@@ -242,32 +248,37 @@ def build_claim_graph(ctx):
             for it in b.items:
                 items.append({"label": it.label, "category": it.category, "amount": it.amount,
                               "evidence": it.ev.asdict() if it.ev else None, "corrected": it.corrected})
-        if ca.bill:
+        with_room = next((b for b in ca.bills if "room_rate" in b.fields), ca.bill)
+        if with_room:
             for k in ("room_type", "room_rate", "room_days"):
-                if k in ca.bill.fields:
-                    room[k.split("_", 1)[1]] = ca.bill.fields[k].value
+                if k in with_room.fields:
+                    room[k.split("_", 1)[1]] = with_room.fields[k].value
         disch = ca.by_type("discharge")
         age_f = (ca.bill.fields.get("age") if ca.bill else None) or (disch[0].fields.get("age") if disch else None)
         dx, proc = ca.fields["diagnosis"]["value"], ca.fields["procedure"]["value"]
-        cfg = pick_config(ctx.all_cfgs, ctx.cfg, ca.fields["admission_date"]["value"], st.rules_selection)
+        cfg = pick_config(ctx.all_cfgs, ctx.cfg, ca.fields["admission_date"]["value"], st.rule_mode)
+        care = detect_care(cfg, "\n".join([*(ca.ocr_pages[p.index].text for p in disch), dx or "", proc or ""]),
+                           ca.fields["admission_date"]["value"], ca.fields["discharge_date"]["value"])
         adj = adjudicate(items=items, room=room, admission=ca.fields["admission_date"]["value"],
                          discharge=ca.fields["discharge_date"]["value"], diagnosis=dx, procedure=proc,
                          printed_age=age_f.value if age_f else None, member=s["member"], policies=ctx.policies, cfg=cfg,
-                         eyes=_eyes(f"{dx or ''} {proc or ''}"), network=_network(s["row"]))
+                         eyes=_eyes(f"{dx or ''} {proc or ''}"), network=_network(s["row"]), care=care)
         billed = ca.fields["total_billed"]["value"] or Decimal(0)
+        books = reconcile.bills(ca, room_limit="4.1" not in adj.waived) + reconcile.ledger(adj, billed)                    # nothing is paid on numbers that do not agree
+        adj.missing_facts += reconcile.open_facts(books)
         filed, other = s["row"]["policy_number"], fraud_mod.other_policy(ca, s["row"]["policy_number"])
         if other:
             adj.missing_facts.append("policy_match")
         decision, reason = decide(adj, [f.code for f in s["flags"]], cfg, billed)
         if other:
             reason = f"Filed under policy {filed}, but page {other['page']} ({other['type']}) shows {other['number']}" + (f"; {reason}" if s["flags"] else "")
-        return {"cfg": cfg, "bill_items": items, "adj": adj, "decision": decision, "reason": reason,
+        return {"cfg": cfg, "bill_items": items, "adj": adj, "decision": decision, "reason": reason, "books": books,
                 "timings": {**s["timings"], "adjudicate_s": round(time.perf_counter() - t, 3)}}
 
     def explain(s: ClaimState) -> ClaimState:
         t = time.perf_counter()
         pol = ctx.policies.get(s["adj"].plan or "")
-        clause_texts = pol.clauses if pol else {}
+        clause_texts = _in_force(pol, s["adj"].waived)
         ledger = [ln.asdict() for ln in s["adj"].lines]
         repo.set_progress(s["claim_id"], "explain", 0, 1)
         explained, review, usage = review_claim(ctx.llm, ledger, clause_texts, _review_facts(s, pol), compare=_comparable(s["adj"]),
@@ -317,13 +328,15 @@ def build_claim_graph(ctx):
             "citations": [_cite(pol, c, s["cfg"]) for c in adj.clauses] if pol else [],
             "ledger": s["ledger"], "trace": adj.trace, "flags": [fl.asdict() for fl in flags],
             "plan": adj.plan, "claim_type": adj.claim_type, "age_at_admission": adj.age_at_admission,
+            "care": adj.care, "care_reason": adj.care_reason, "waived_clauses": adj.waived, "network": _network(s["row"]), "reconciliation": s["books"],
             "member_source": s["member"].source, "missing_facts": sorted(set(adj.missing_facts)),
             "clause_review": s["review"], "assisted_fields": s["assisted"], "document_instructions": s["orders"][:10], "rules_version": s["cfg"]["version"], "lane": s["lane"], "cost_inr": cost["total_inr"],
             "ocr_corrections": [{"label": i["label"], "amount": float(i["amount"])} for i in s["bill_items"] if i.get("corrected")],
             "needs_review": s["lane"] in ("investigate", "reject_review"),
         }
         result["person_needed"] = why_a_person(s["decision"], adj, s["cfg"], billed=Decimal(str(tb or 0)), review=s["review"], assisted=s["assisted"],
-                                               member_source=s["member"].source, latin=all(getattr(p, "script", "latin") == "latin" for p in ca.pages), flags=flags, orders=s["orders"])
+                                               member_source=s["member"].source, latin=all(getattr(p, "script", "latin") == "latin" for p in ca.pages), flags=flags, orders=s["orders"],
+                                               nights=(dis - adm).days if (adm := parse_iso(f["admission_date"]["value"])) and (dis := parse_iso(f["discharge_date"]["value"])) else None)
         if s["review_again"] is not None:
             compare = _comparable(adj)
             result["review_input"] = {"facts": _review_facts(s, pol), "compare": None if compare is None else sorted(compare), "lane": s["base_lane"],
@@ -384,7 +397,7 @@ class CopilotState(TypedDict, total=False):
 
 
 INTENT_RULES: list[tuple[str, re.Pattern]] = [
-    ("what_if", re.compile(r"\bwhat if\b|\bsuppose\b|\bif (the|it|she|he|they)\b.*\b(was|were|had|is)\b|\bwould (the )?(payable|amount)\b|\bhypothetical", re.I)),
+    ("what_if", re.compile(WHAT_IF, re.I)),
     ("explain_line", re.compile(r"\b(gap|shortfall|short ?paid|under ?paid|deductions?|deducted)\b|\b(difference|balance)\b.*\b(bill|billed|paid|payable|amount)\b"
                                 r"|\b(bill|billed|paid|payable|amount)\b.*\b(difference|balance)\b", re.I)),
     ("decision", re.compile("|".join(f"(?:{p})" for p in ASKS_DECISION), re.I)),
@@ -515,8 +528,18 @@ def build_copilot_graph(ctx):
         if re.search(r"\bicu\b", q):
             room["type"] = "icu"
             changes.append("room = ICU")
+        network, care = _network(d["row"]), (d["result"].get("care") or "inpatient", d["result"].get("care_reason") or "")
+        if re.search(r"\bnetwork\b", q):
+            network = not re.search(r"\bnon.?network|\b(not|outside|out)\b[\w\s]{0,12}\bnetwork", q)
+            changes.append("network hospital" if network else "hospital outside the network")
+        if re.search(r"\bday.?care\b", q):
+            care = ("daycare", "asked in this question")
+            changes.append("day care")
+        elif re.search(r"\bin.?patient\b", q):
+            care = ("inpatient", "")
+            changes.append("inpatient")
         if not changes:
-            return {"answer": "I can re-run the rules for: a different plan (smart/family/senior), age, room rate per day, or ICU. Try e.g. 'what if the room was 4000 per day?'.", "citations": []}
+            return {"answer": "I can re-run the rules for: a different plan (smart/family/senior), age, room rate per day, ICU, day care or inpatient, or a hospital in or outside the network. Try e.g. 'what if the room was 4000 per day?'.", "citations": []}
         items = [{"label": ln["label"], "category": ln["category"], "amount": Decimal(str(ln["billed"]))} for ln in d["result"]["ledger"]]
         if rescale_room and room.get("days"):                      # the room-rent line moves with the rate
             for it in items:
@@ -525,7 +548,7 @@ def build_copilot_graph(ctx):
         fields = d["result"]["fields"]
         adj = adjudicate(items=items, room=room, admission=fields["admission_date"], discharge=fields["discharge_date"],
                          diagnosis=fields["diagnosis"], procedure=None, printed_age=printed_age, member=member,
-                         policies=ctx.policies, network=_network(d["row"]),
+                         policies=ctx.policies, network=network, care=care,
                          cfg=next((c for c in ctx.all_cfgs if c["version"] == d["result"].get("rules_version")), ctx.cfg))
         before = d["result"]["payable_amount"]
         return {"answer": f"With {', '.join(changes)}: payable would be INR {int(adj.payable):,} (currently INR {before:,}). "

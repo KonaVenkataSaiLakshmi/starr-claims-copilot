@@ -13,6 +13,7 @@ from .grounding import _numbers, words
 DONE = {"approve": "approved", "partial": "approved in part", "reject": "rejected", "query": "sent back as a query"}
 WORD = {"approve": "Approve", "partial": "Partial", "reject": "Reject", "query": "Query (a person must check it first)"}
 _OUT = r"reject\w*|den(?:y|ied|ial)|declin\w*|refus\w*|approv\w*|accepted|turned down|disallowed"
+WHAT_IF = r"\bwhat if\b|\bsuppose\b|\bif (the|it|she|he|they)\b.*\b(was|were|had|is)\b|\bwould (the )?(payable|amount)\b|\bhypothetical"
 ASKS_DECISION = [
     rf"\b(why|how come|how)\b.*\b({_OUT}|partial\w*|quer(?:y|ied)|not (?:paid|covered)|(?:zero|nothing) (?:paid|payable))\b",
     rf"\b(reasons?|grounds?|basis|cause|justif\w*)\b.*\b({_OUT}|decision|partial)\b",
@@ -69,11 +70,17 @@ def decision(r: dict, result: dict) -> tuple[str, list[str]]:
     return "\n".join(out), [c["clause"] for c in cites]
 
 
+def _care(cal: dict) -> str:
+    said = {"daycare": "day care", "inpatient": "inpatient"}.get(cal.get("care"), "not recorded")
+    place = {True: ", network hospital", False: ", hospital outside the network"}.get(cal.get("network"), "")
+    return said + (f" ({cal['care_reason']})" if cal.get("care_reason") else "") + place
+
+
 def record(r: dict, result: dict) -> str:
     """The same facts for the model to read, without names."""
     rec, cal = r["recommendation"], r["calculation"]
     lines = [headline(r), f"Recommended by the rules engine: {rec['decision']}, payable {rec['payable']} of {cal['billed']}. Reason: {rec['reason']}",
-             f"Plan: {cal['plan']}. Claim type: {cal['claim_type']}. Age at admission: {cal['age_at_admission']}. Member data from: {cal['member_source']}."]
+             f"Plan: {cal['plan']}. Claim type: {_care(cal)}. Treatment group: {cal['claim_type']}. Age at admission: {cal['age_at_admission']}. Member data from: {cal['member_source']}."]
     lines.append(f"Not payable in total (the gap between billed and payable): {round((cal['billed'] or 0) - rec['payable'], 2):g}.")
     lines += [f"Line: {ln['label']}, billed {ln['billed']}, payable {ln['payable']}" + (f", clause {', '.join(ln['clauses'])}" if ln["clauses"] else "") for ln in cal["ledger"]]
     lines += [f"Signal: {s['code']}: {s['detail']}" for s in r["signals"]] or ["Signals: none."]

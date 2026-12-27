@@ -88,7 +88,7 @@ async function queueView(v) {
   if ((counts.processing || review_due) && !v.peek) runWaiting();
   const t = h("table", {}, h("thead", {}, h("tr", {}, ...["Claim", "Patient", "Lane", "Decision", "Payable", "Billed", "Signals", "Status", "Machine time"].map((x, i) => h("th", { class: i === 4 || i === 5 ? "num" : "" }, x)))),
     h("tbody", {}, rows.map(r => h("tr", { class: "click", onmouseenter: () => { clearTimeout(hoverTimer); hoverTimer = setTimeout(() => ahead(claimPath(r.claim_id)), 120); }, onmouseleave: () => clearTimeout(hoverTimer), onclick: () => { openId = r.claim_id; render(); } },
-      h("td", {}, r.claim_id, r.legal_hold ? h("span", { class: "chip", title: "legal hold" }, "hold") : ""), h("td", {}, r.patient || "-"), h("td", {}, badge(r.lane)),
+      h("td", {}, r.claim_id, r.legal_hold ? h("span", { class: "chip", title: "legal hold" }, "hold") : "", r.care === "daycare" ? h("span", { class: "chip", title: "claim type" }, "day care") : ""), h("td", {}, r.patient || "-"), h("td", {}, badge(r.lane)),
       h("td", {}, r.final_decision ? h("span", {}, decisionTag(r.final_decision), " ", h("span", { class: "muted" }, "by " + r.officer))
         : r.status === "ready" ? h("span", { title: "Recommended by the copilot; an officer decides" }, decisionTag(r.decision)) : h("span", { class: "muted" }, "-")),
       h("td", { class: "num" }, inr(r.final_payable ?? r.payable)), h("td", { class: "num" }, inr(r.billed)),
@@ -178,6 +178,17 @@ async function analyticsView(v) {
         h("div", { class: "card" }, h("h3", {}, "Machine turnaround distribution"), colChart(a.time_hist)),
         h("div", { class: "card" }, h("h3", {}, "Mean seconds per step"), barChart(steps, { fmt: x => x + " s" })))));
 }
+// The 2027 change request, before and after, and bills whose numbers do not agree.
+function yearCard(cr) {
+  if (!cr) return "";
+  const say = r => `${r.decision}${r.payable != null ? " " + inr(r.payable) : ""}`, old = Object.fromEntries(cr.results_before.map(r => [r.id, r]));
+  const sum = (t, r) => tile(t, `${r.passed}/${r.cases}`, `amounts right ${r.amounts_right}/${r.amounts_compared} · mean error ${inr(r.mean_error_inr)}`);
+  return h("div", { class: "card", id: "year-eval" }, h("h3", {}, "Change request: policy year 2027, and bills that must add up"),
+    h("p", { class: "hint" }, "Made-up claims drawn as page images and read by real OCR. “Before” judges the same claims with the 2026 rules."),
+    h("div", { class: "metric" }, sum("Before the change", cr.before), sum("After the change", cr.after), sum("Bills that must add up", cr.books)),
+    h("table", {}, h("thead", {}, h("tr", {}, ["Case", "Claim type", "Rules", "Expected", "Before", "Now", ""].map(x => h("th", {}, x)))),
+      h("tbody", {}, cr.results.map(r => h("tr", {}, h("td", {}, r.about), h("td", {}, CARE[r.got.claim_type]), h("td", {}, r.got.rules_version), h("td", {}, say(r.expected)), h("td", { class: "muted" }, old[r.id] ? say(old[r.id].got) : "-"), h("td", {}, say(r.got)), h("td", {}, r.ok ? "✓" : "✗"))))));
+}
 async function evalsView(v) {
   const e = await load(v, "/api/evals"), g = e.gold && e.gold.summary, st = e.stress, rj = e.reject;
   if (!g) return v.replaceChildren(h("p", { class: "muted" }, "Run python evals/run_evals.py to produce a report."));
@@ -201,7 +212,7 @@ async function evalsView(v) {
       barChart(Object.entries(st.groups).map(([k, [p, n]]) => ({ label: k, value: p / n, color: p === n ? "#2a9d5c" : "#e0912b" })), { fmt: x => pct(x) }),
       h("table", {}, h("thead", {}, h("tr", {}, ["Signal", "Caught", "Missed", "False alarms"].map((x, i) => h("th", { class: i ? "num" : "" }, x)))), h("tbody", {}, Object.entries(st.fraudByFlag).map(([k, o]) => h("tr", {}, h("td", {}, k.replace(/_/g, " ")), h("td", { class: "num" }, o.caught), h("td", { class: "num" }, o.missed), h("td", { class: "num" }, o.falseAlarms)))))) : "",
     h("div", { class: "grid" }, h("div", { class: "card" }, h("h3", {}, "Decision confusion matrix"), matrix(g.decision_confusion), total(g.decision_confusion.reject) ? "" : h("p", { class: "hint" }, "The 20 labelled claims contain no rejection. Rejections are measured in the test below.")), h("div", { class: "card" }, h("h3", {}, "Mean seconds per step"), barChart(Object.entries(g.latency_s_per_step).map(([k, o]) => ({ label: k.replace(/_s$/, ""), value: o.mean, color: "#7a8bff" })), { fmt: x => x + " s" }))),
-    rejects, h("div", { class: "card" }, h("h3", {}, "Gold claims"), table));
+    yearCard(e.change_request), rejects, h("div", { class: "card" }, h("h3", {}, "Gold claims"), table));
 }
 // What the AI model read in the policy for this claim. It never sets an amount; a disagreement is for the officer to check.
 function clauseReview(rv) {
@@ -227,6 +238,23 @@ function coreActions(c, id) {
   return h("span", {}, sent ? h("span", { class: "pill" }, "In core · " + sent.reference) : "", " ",
     sent && sent.decision === c.final_decision && sent.amount === Math.round(c.final_payable) ? act("Check against core", "reconcile", r => r.matched ? `✓ The core has it: ${r.core.status.toLowerCase()}, ${inr(r.core.payable)}, ${r.core.reference}` : "Does not match. " + r.differences.join("; "))
       : act("Send to core", "push", r => r.state === "confirmed" ? "✓ Sent, reference " + r.reference : "Not confirmed: " + (r.error || r.state)), " ", msg);
+}
+
+const CARE = { daycare: "day care", inpatient: "inpatient" };
+// Do the numbers agree with each other? Each check with its two sides; one that fails sends the claim to a person.
+function booksPanel(rows, show) {
+  if (!rows || !rows.length) return "";
+  return h("div", { id: "books" }, h("h3", { class: "muted", style: "font-size:13px;text-transform:uppercase;margin-top:12px" }, "Do the numbers agree?"),
+    h("table", {}, h("tbody", {}, rows.map(r => h("tr", r.page ? { class: "click", onclick: () => show(r.page - 1) } : {}, h("td", {}, mark(r.ok ? "ok" : "ask", "small")), h("td", {}, r.check, r.page ? h("span", { class: "muted" }, ` · p.${r.page}`) : ""),
+      h("td", { class: "num" }, r.left == null ? "not read" : inr(r.left)), h("td", { class: "num" }, r.right == null ? "not read" : inr(r.right)))))));
+}
+// Was it a network hospital (clause 1.2)? For admissions from 2027 the co-pay depends on it; changing it calculates the claim again.
+function networkPick(c, id) {
+  const now = c.network == null ? "" : String(c.network), locked = c.final_decision && c.officer !== "Officer agent";
+  const pick = h("select", { "aria-label": "Network hospital", disabled: !!locked, title: locked ? "An officer has already decided this claim" : "Changing it calculates the claim again" },
+    [["", "network not known"], ["true", "network hospital"], ["false", "outside the network"]].map(([v, t]) => h("option", { value: v, selected: v === now, disabled: v === "" && now !== "" }, t)));
+  pick.addEventListener("change", async () => { pick.disabled = true; try { await api(`/api/claims/${encodeURIComponent(id)}/network`, { method: "POST", body: JSON.stringify({ network: pick.value === "true" }) }); render(); } catch (e) { alert(e.message); pick.value = now; pick.disabled = false; } });
+  return h("span", {}, " ", pick);
 }
 
 async function claimView(v, id) {
@@ -274,7 +302,7 @@ function drawClaim(v, id, c) {
   const calcPanel = h("div", {},
     h("div", { class: "tiles" }, tile("Billed", inr(oc.billed)), tile("Deducted", inr(oc.deducted), oc.deducted > 0 ? "bad" : ""), tile("Payable", inr(oc.payable), "ok"), tile("Lines", res.ledger.length), tile("Clauses applied", Object.keys(byClause).length), tile("Rules version", res.rules_version)),
     Object.keys(byClause).length ? h("div", {}, h("h3", { class: "muted", style: "font-size:13px;text-transform:uppercase" }, "Where the money was deducted"), Object.entries(byClause).map(([cl, e]) => { const cite = res.citations.find(x => x.clause === cl); return h("details", { class: "ded" }, h("summary", {}, h("span", { class: "chip" }, "cl. " + cl), h("span", {}, e.lines.map(l => l.label).slice(0, 3).join(", ") + (e.lines.length > 3 ? ` +${e.lines.length - 3} more` : "")), h("span", { class: "amt" }, "− " + inr(e.cut))), h("div", { class: "body" }, cite ? h("div", {}, h("b", {}, cite.policy + ": "), cite.text) : "Clause text not available.", e.lines.map(l => h("div", { style: "margin-top:4px" }, l.label + ": billed " + inr(l.billed) + " → payable " + inr(l.payable) + ". " + (l.explanation || l.reason))))); })) : h("p", { class: "muted" }, "Nothing was deducted: every billed line is payable in full."),
-    h("h3", { class: "muted", style: "font-size:13px;text-transform:uppercase;margin-top:12px" }, "Line by line"), ledger, clauseReview(res.clause_review),
+    h("h3", { class: "muted", style: "font-size:13px;text-transform:uppercase;margin-top:12px" }, "Line by line"), ledger, booksPanel(res.reconciliation, show), clauseReview(res.clause_review),
     h("details", { class: "jt-sec" }, h("summary", {}, "Calculation trace"), trace),
     h("details", { class: "jt-sec" }, h("summary", {}, "Calculation as data"), jsonTree({ outcome: oc, ledger: res.ledger, citations: res.citations, trace: res.trace }, { open: 0 })));
   const panels = { "Policy calculation": calcPanel,
@@ -308,7 +336,7 @@ function drawClaim(v, id, c) {
   const orders = res.document_instructions || [];
   const warn = orders.length ? h("div", { class: "card needs", id: "doc-orders" }, h("h3", {}, "A document tries to instruct the software"), h("ul", {}, orders.map(o => h("li", {}, `Page ${o.page} ${o.meaning}: “${o.quote}” `, h("a", { class: "lnk", onclick: () => show(o.page - 1) }, "Open page")))),
     h("p", { class: "hint" }, "It had no effect: these lines were not sent to the AI model, and the claim is not decided automatically. Check whether the document is genuine.")) : "";
-  v.append(banner, warn, ask4, h("p", {}, h("button", { onclick: () => { openId = null; render(); } }, "← Queue"), "  ", h("b", {}, id), h("span", { class: "muted" }, ` · ${res.fields.patient_name || ""} · ${res.plan || "plan ?"} · ${res.claim_type} · member data from ${res.member_source}`)),
+  v.append(banner, warn, ask4, h("p", {}, h("button", { onclick: () => { openId = null; render(); } }, "← Queue"), "  ", h("b", {}, id), h("span", { class: "muted" }, ` · ${res.fields.patient_name || ""} · ${res.plan || "plan ?"} · ${CARE[res.care] || res.claim_type}${res.care_reason ? " (" + res.care_reason + ")" : ""} · member data from ${res.member_source}`), networkPick(c, id)),
     h("div", { class: "grid" }, h("div", {}, h("div", { class: "card" }, h("h3", {}, "Source documents"), thumbs, wrap, h("p", { class: "hint" }, "Click any ↗ to jump to where a value was read.")), ), h("div", {}, tabs, body)), bar);
   show(0);
 }
@@ -318,6 +346,7 @@ $("#uploadform").addEventListener("submit", async e => {
   if (e.submitter && e.submitter.value !== "go") return;
   e.preventDefault(); const form = new FormData($("#uploadform")), fd = new FormData(); $("#uploadmsg").textContent = "Uploading…";
   for (const k of ["policy_number", "claim_id"]) fd.append(k, form.get(k));
+  if (form.get("network")) fd.append("network", form.get("network"));
   try { await attachFiles(fd, form.getAll("files"), p => { $("#uploadmsg").textContent = `Uploading… ${p}%`; }); await api("/api/claims", { method: "POST", body: fd }); dlg.close(); tab = "queue"; render(); } catch (err) { $("#uploadmsg").textContent = err.message; }
 });
 render();
