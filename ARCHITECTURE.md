@@ -132,9 +132,13 @@ flowchart TD
     I --> C["Page type: bill, discharge,<br/>prescription, ID, other"]
     C --> X["Fields and bill lines<br/>patterns + fuzzy labels"]
     X --> T{"Do the lines add up<br/>to the printed total?"}
-    T -->|yes| N["Name agreed across documents"]
+    T -->|yes| RC{"Room rent = daily rate x days?<br/>Copies of a bill agree?"}
+    T -->|"total not read"| MF["Missing fact: a person is asked"]
+    RC -->|yes| N["Name agreed across documents"]
+    RC -->|"no, after a second reading"| MF
+    MF --> N
     T -->|no| RR["Read the doubtful amount again"]
-    RR -->|"one digit explains it and<br/>the second reading agrees"| N
+    RR -->|"one digit explains it and<br/>the second reading agrees"| RC
     RR -->|otherwise| Q["total_mismatch signal"]
     Q --> N
     N --> G{"Name, date or diagnosis<br/>still missing?"}
@@ -144,6 +148,7 @@ flowchart TD
 ```
 
 - **The printed total is a checksum.** An amount is corrected only when one single-digit misreading explains the difference and an independent second reading gives the same value. Otherwise the difference is reported, so tampering is not "repaired" away.
+- **Books are checked, not only read** (`reconcile.py`). With several bills in a claim, all of them are in the amount billed and a repeated copy counts once. Open points become the missing facts `bill_total`, `room_charge` or `bill_copies` and give `query`. After the rules have run, the calculation is added up again as well (`calculation`). Every check is on the claim screen under "Do the numbers agree?".
 - **Names are voted on** across documents: bill, discharge and ID count 1.0, lab 0.8, prescription 0.5.
 - **Impossible values count as unread**, such as a sum insured outside ₹50,000 to ₹10 crore.
 - **Prescriptions** become a searchable record (medicine, strength, doses, duration), with unreadable parts left blank.
@@ -186,6 +191,24 @@ flowchart TD
 **Questions about a decision** ("why is this rejected", "who approved it", "can this be paid") are recognised by code in both chats and answered from the stored record by one function (`app/explain.py`): the decision, who made it, the reason, the deductions and the policy wording. The model never gives an opinion on whether a claim should be paid.
 
 ## 7. Decisions
+
+**Which rules.** The admission date picks the rules file, whenever the claim is run; `RULES_VERSION` can pin one version for every claim.
+
+```mermaid
+flowchart LR
+    D["Admission date"] --> Y{"Before<br/>1 January 2027?"}
+    Y -->|yes| O["rules/v2026.1.yaml"]
+    Y -->|no| N["rules/v2027.1.yaml"]
+    N --> C{"Day care?"}
+    C -->|yes| W["CR-1: no room rent limit (4.1),<br/>no proportionate deduction (4.2)"]
+    C -->|no| L["4.1 and 4.2 apply"]
+    W & L --> H{"Network hospital?"}
+    H -->|yes| P["Co-pay of 6.1 only"]
+    H -->|no| Q["CR-2: 15% more co-pay,<br/>at most 30% together"]
+    H -->|"nobody said"| K["query"]
+```
+
+A claim is day care when the discharge summary says so or the patient left on the day of admission. CR-1 and CR-2 come from the change request, not from the policy wordings, and are cited with their own text.
 
 **Calculation order:** non-payables (5.1), room-rent limit (4.1), proportionate deduction (4.2), rounding per line, sub-limit (4.3), co-pay (6.1 and any added rule), sum insured, then waiting periods (3.1, 3.2) and exclusions (5.2). Each step is kept in the claim's trace.
 
@@ -282,7 +305,9 @@ flowchart LR
     G["Gold set<br/>20 labelled claims"] --> RE["evals/run_evals.py"]
     P["Stress set<br/>23 blurred, rotated or<br/>tampered variants"] --> ST["evals/stress.py"]
     J["Rejection set<br/>14 claims around the<br/>waiting-period limits"] --> RJ["evals/reject.py"]
+    Y["Change request set<br/>20 drawn claims: 2027 rules,<br/>bills that must add up"] --> CQ["evals/change_request.py"]
     RJ --> M
+    CQ --> M
     RE --> M["Field F1, payable error, decisions,<br/>fraud precision and recall,<br/>cost and seconds per step"]
     ST --> M
     M --> REP["evals/reports<br/>shown in the Evaluation tab"]
@@ -318,7 +343,7 @@ The gold claims were also used to tune the bill reader, so this guards against r
 | Memory | up to 5 claims in focus, last 8 turns | the claim being filed |
 | Logged | every claim opened, with the officer's name | every submission |
 
-An officer who types a name, policy number or claim id on the claimant page is switched to the officer chatbot. One fact alone gives a claimant the same reply whether or not the claim exists. Assistant skills are small Python files in `skills/`. Old chats can be reopened for `CHAT_HISTORY_DAYS` (30).
+The claimant page is for claimants only; officers use the officer chatbot in the workbench. One fact alone gives a claimant the same reply whether or not the claim exists. Assistant skills are small Python files in `skills/`. Old chats can be reopened for `CHAT_HISTORY_DAYS` (30).
 
 ```mermaid
 sequenceDiagram

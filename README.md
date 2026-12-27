@@ -103,9 +103,10 @@ Evidence for each line: [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md)
 |---|---|
 | "Why is this rejected?", "Can this be paid?" | the recorded decision, its reason and clause |
 | "What is the bill gap?", "Why was the room rent reduced?" | the calculation, line by line |
-| "What if the room was 4000 per day?" | the rules engine, run again |
+| "What if the room was 4000 per day?", "What if the hospital was in the network?" | the rules engine, run again |
+| "Do the numbers add up?", "Is this day care?" | the bill checks and the claim type |
 | "Any fraud signals?", "Show the prescriptions", "Audit trail" | the claim record |
-| "What does the policy say about waiting periods?" | the policy wording |
+| "What does clause 4.2 say?", "What does the policy say about waiting periods?" | the policy wording |
 | Anything else, in any words | the language model, from the pages, record and policy; checked before it is shown |
 
 </details>
@@ -121,7 +122,7 @@ Evidence for each line: [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md)
 
 </details>
 
-<details><summary><b>One claim</b>: amounts, source page, clause review, questions, audit</summary>
+<details open><summary><b>One claim, policy year 2027</b>: day care, two bills, a hospital outside the network</summary>
 
 ![One claim](docs/images/anim-claim.gif)
 
@@ -129,7 +130,11 @@ Evidence for each line: [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md)
 |---|---|
 | ![Calculation](docs/images/claim-calculation.png) | ![Source](docs/images/source-highlight.png) |
 
-![Clause review](docs/images/clause-review.png)
+| Do the numbers agree? | Clause review by the AI model |
+|---|---|
+| ![Numbers](docs/images/numbers-agree.png) | ![Clause review](docs/images/clause-review.png) |
+
+This claim is made up, on a sample policy: the claims pack has no admission in 2027.
 
 </details>
 
@@ -146,7 +151,8 @@ Evidence for each line: [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md)
 | **Control tower** ![Control tower](docs/images/control-tower.png) | **Queue** ![Queue](docs/images/queue.png) |
 | **Support** ![Support](docs/images/support.png) | **Analytics** ![Analytics](docs/images/analytics.png) |
 | **Evaluation** ![Evaluation](docs/images/evaluation.png) | **Rejections and confusion matrix** ![Matrix](docs/images/evaluation-matrix.png) |
-| **Turnaround** ![Turnaround](docs/images/turnaround.png) | **Rollout** ![Rollout](docs/images/rollout.png) |
+| **Change request, before and after** ![Change request](docs/images/evaluation-2027.png) | **Turnaround** ![Turnaround](docs/images/turnaround.png) |
+| **Rollout** ![Rollout](docs/images/rollout.png) | |
 
 </details>
 
@@ -191,7 +197,7 @@ Any officer can change any decision with a reason. Every step is in a tamper-evi
 
 <details><summary><b>Ingestion</b>: from a scan to fields with a place on the page</summary>
 
-Every page is turned into an image and read by OCR; a text layer hidden in a PDF is never trusted. Lines keep their position, so each field links to its spot on the page. The printed total is a checksum: an amount is corrected only when one misread digit explains the difference and a second reading agrees. [Diagram](ARCHITECTURE.md#5-ingestion)
+Every page is turned into an image and read by OCR; a text layer hidden in a PDF is never trusted. Lines keep their position, so each field links to its spot on the page. Bills must add up: lines against the printed total, room rent against the daily rate x days, and every bill in the claim counts once. The printed total is a checksum: an amount is corrected only when one misread digit explains the difference and a second reading agrees. [Diagram](ARCHITECTURE.md#5-ingestion)
 
 </details>
 
