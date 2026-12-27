@@ -118,7 +118,7 @@ def test_report_and_documents_endpoints(client):
     assert r["calculation"]["citations"] and all(c["text"] for c in r["calculation"]["citations"])
     assert all(f["page"] is not None for f in r["fields"] if f["value"] is not None)           # every field links to a page
     h = client.get("/api/claims/CLM004/report?format=html", headers=H)
-    assert h.status_code == 200 and "Policy calculation" in h.text and "default-src 'none'" in h.headers["content-security-policy"]
+    assert h.status_code == 200 and "Policy calculation" in h.text and "<th>Page<th class=n>Billed" in h.text and "default-src 'none'" in h.headers["content-security-policy"]
     docs = client.get("/api/claims/CLM004/documents").json()
     assert docs and all(d["available"] for d in docs)
     d = client.get(docs[0]["url"], headers=H)

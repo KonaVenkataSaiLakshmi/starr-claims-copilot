@@ -95,8 +95,8 @@ def render_html(r: dict) -> str:
         h.append("<ul>" + "".join(f"<li>{e(x)}</li>" for x in cf["reasons"]) + "</ul>" if cf["reasons"] else "<p>No reading concerns.</p>")
         h.append("<h2>Extracted fields</h2><table><tr><th>Field<th>Value<th>Confidence<th>Source page</tr>" + "".join(
             f"<tr><td>{e(f['label'])}<td>{e(f['value'])}<td>{e(f['confidence'])} ({e(f['level'])})<td>{'' if f['page'] is None else int(f['page']) + 1}</tr>" for f in r["fields"]) + "</table>")
-        h.append("<h2>Policy calculation</h2><table><tr><th>Line<th class=n>Billed<th class=n>Payable<th>Why / clause</tr>" + "".join(
-            f"<tr><td>{e(l['label'])}<td class=n>{inr(l['billed'])}<td class=n>{inr(l['payable'])}<td>{e(l.get('explanation') or l.get('reason'))} {' '.join('[cl. ' + e(c) + ']' for c in l['clauses'])}</tr>" for l in cal["ledger"]) + "</table>")
+        h.append("<h2>Policy calculation</h2><table><tr><th>Line<th>Page<th class=n>Billed<th class=n>Payable<th>Why / clause</tr>" + "".join(
+            f"<tr><td>{e(l['label'])}<td>{int(l['evidence']['page']) + 1 if l.get('evidence') else ''}<td class=n>{inr(l['billed'])}<td class=n>{inr(l['payable'])}<td>{e(l.get('explanation') or l.get('reason'))} {' '.join('[cl. ' + e(c) + ']' for c in l['clauses'])}</tr>" for l in cal["ledger"]) + "</table>")
         h.append("<h3>Policy clauses cited</h3>" + "".join(f"<p><b>cl. {e(c.get('clause'))}</b> {e(c.get('policy'))}<br><small>{e(c.get('text'))}</small></p>" for c in cal["citations"]))
         if cal["reconciliation"]:
             h.append("<h3>Do the numbers agree?</h3><ul>" + "".join(f"<li>{'Yes' if x['ok'] else '<b>No</b>'}: {e(x['check'])} ({e(x['left'])} / {e(x['right'])})</li>" for x in cal["reconciliation"]) + "</ul>")
