@@ -210,3 +210,10 @@ def test_repeated_name_is_one_coherent_reply(tmp_path, monkeypatch):
             r = c.post(f"/api/intake/{sid}/message", data={"text": "Geeta Menon"}).json()
         text = " ".join(r["messages"])
         assert "didn't catch" not in text and "I already have" in text
+
+
+def test_a_question_about_cover_is_answered_without_a_promise():
+    for q in ("is day care treatment covered?", "does my policy cover cataract surgery", "what is covered?"):
+        assert parse_message(q).intent == "cover", q
+    for q, intent in (("what documents do I need?", "docs"), ("what is the status of my claim?", "status"), ("why was it not covered?", "why")):
+        assert parse_message(q).intent == intent, q

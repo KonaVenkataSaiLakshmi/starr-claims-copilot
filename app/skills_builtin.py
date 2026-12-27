@@ -2,6 +2,7 @@
 model, and its answer is checked against the claim's pages (app/grounding.py) before anyone sees it."""
 from __future__ import annotations
 
+import json
 import re
 import time
 from urllib.parse import quote
@@ -172,12 +173,22 @@ def calculation(sc):
     return SkillResult(head + "\n" + "\n".join(lines) + f"\nRules version {r['rules_version']}.", src, ["policy clause", "fraud signals", "confidence"])
 
 
-@skill("policy_clause", "Quote the exact policy clause behind a deduction", [r"\b(clause|policy (says|wording)|wording|waiting period|sub-?limit|non-?payable|exclusion)\b"], priority=25)
+@skill("policy_clause", "Quote the exact policy clause behind a deduction", [r"\b(clauses?|policy (says|wording)|wording|waiting period|sub-?limit|non-?payable|exclusion)\b"], priority=25)
 def policy_clause(sc):
     r = sc.report(sc.claim_id)
     if (u := _unfinished(r)):
         return u
     cites = r["calculation"]["citations"]
+    from .graph import named_clauses
+    if (named := named_clauses(sc.text)):                                                   # asked for by number: quote that one, applied or not
+        row = sc.ctx.repo.get_claim(sc.claim_id)
+        pol = sc.ctx.policies.get((json.loads(row["result"]) if row and row["result"] else {}).get("plan") or "")
+        if not pol:
+            return SkillResult(f"The plan for {sc.claim_id} is not known, so I cannot quote its policy wording.")
+        applied = {c["clause"] for c in cites}
+        txt = "\n".join(f"cl. {c} ({pol.title}): “{pol.clauses[c]}”" + ("" if c in applied else f" It was not applied to {sc.claim_id}.")
+                        if c in pol.clauses else f"{pol.title} has no clause {c}." for c in named[:5])
+        return SkillResult(txt, [{"type": "clause", "claim": sc.claim_id, "clause": c} for c in named[:5] if c in pol.clauses], ["policy calculation"])
     if not cites:
         return SkillResult("No policy clause was applied to this claim (nothing was deducted).")
     txt = "\n".join(f"cl. {c['clause']} ({c['policy']}): “{c['text']}”" for c in cites[:5])

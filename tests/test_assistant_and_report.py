@@ -298,3 +298,17 @@ def test_queue_questions_are_not_medicine_searches(client):
         assert ask(client, q)["skill"] == "queue_overview", q
     assert ask(client, "which claims have ibuprofen")["skill"] == "medicine_search" and ask(client, "help")["skill"] == "help"
     assert ask(client, "help me with the payable on CLM036")["skill"] == "calculation"
+
+
+def test_a_clause_asked_for_by_number_is_the_one_quoted(client):
+    j = ask(client, "what does clause 4.2 say on CLM004?")
+    assert j["skill"] == "policy_clause" and "cl. 4.2" in j["answer"] and "Proportionate deduction" in j["answer"]
+    assert "not applied to CLM004" in j["answer"] and "cl. 5.1" not in j["answer"]
+    assert "not applied" not in ask(client, "what does clause 5.1 say on CLM004?")["answer"]
+    assert "no clause 9.9" in ask(client, "what does clause 9.9 say on CLM004?")["answer"]
+    say = lambda q: client.post("/api/claims/CLM004/chat", json={"question": q}, headers=H).json()
+    both = say("what do clauses 4.2 and 5.1 say?")
+    assert [c["clause"] for c in both["citations"]] == ["4.2", "5.1"] and "Proportionate deduction" in both["answer"]
+    nine = say("what does clause 9.9 say?")
+    assert "no clause 9.9" in nine["answer"] and nine["citations"] == []
+    assert "cl. 5.1" in say("which clauses were applied?")["answer"]

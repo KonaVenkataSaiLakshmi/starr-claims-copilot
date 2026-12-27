@@ -108,6 +108,7 @@ _INTENTS = [
     ("docs", r"\b(what|which) (documents?|papers?|files?)|\bwhat (do|should) i (upload|send|attach)|\bdocuments? (needed|required)\b"),
     ("how_long", r"\b(how long|when will|turnaround|how soon)\b"),
     ("privacy", r"\b(privacy|safe|secure|where (is|are) my data|data (stay|reside|stored))\b"),
+    ("cover", r"\b(is|are|do|does|will|what|which|am)\b.{0,80}\b(covered|covers?|coverage)\b"),
     ("why", r"\bwhy\b|\bexplain\b|\bdisagree\b|\bappeal\b|\bunfair\b"),
     ("help", r"^\s*(help|hi|hello|hey|namaste|namaskar|hlo|start)[\s.!?]*$|\bhelp\b"),
 ]
@@ -427,6 +428,9 @@ class IntakeEngine:
                        "a decision time; ask me for 'status' any time and I'll tell you exactly where it is.")
         elif p.intent == "privacy":
             out.append(self.s.data_notice + " Every access and decision is logged. Originals are kept for the period the regulator requires.")
+        elif p.intent == "cover":
+            out.append("That depends on your plan, so I can't promise it here. When you file, your documents are checked against your own policy's wording, "
+                       "and the answer names the clause behind every amount that is not paid. Your policy document lists what is covered.")
         elif p.intent == "status" and not (p.claim or p.policy or p.name):
             out.append("You haven't submitted a claim in this chat yet. To check on one you filed earlier, send its policy number with the "
                        "patient's name or the claim id. To file a new one, add your documents and say 'submit'.")
@@ -443,7 +447,7 @@ class IntakeEngine:
                 out.append("I don't have any documents yet. Please upload at least the hospital bill.")
             else:
                 return self._submit(st, out)
-        informational = p.intent in ("docs", "how_long", "privacy", "status", "help", "why")
+        informational = p.intent in ("docs", "how_long", "privacy", "status", "help", "why", "cover")
         d = st.declared
         looked_up = self._existing_claim_lines(st, p)
         out += looked_up

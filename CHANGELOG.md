@@ -22,7 +22,7 @@
 
 Each check is listed on the claim screen under "Do the numbers agree?" and in the report.
 
-**Chats.** Both officer chats now answer "what if the room was 10000 per day?" (the floating one said "I don't know"), what-if for day care and the network, "is this day care?" and "do the numbers add up?". "How many claims are waiting?" is no longer taken for a medicine search.
+**Chats.** Both officer chats now answer "what if the room was 10000 per day?" (the floating one said "I don't know"), what-if for day care and the network, "is this day care?" and "do the numbers add up?". "How many claims are waiting?" is no longer taken for a medicine search. "What does clause 4.2 say?" quotes clause 4.2, and says so when it was not applied to the claim. The claimant chat answers "is day care treatment covered?" without promising cover.
 
 **Measured** with `evals/change_request.py`, made-up claims read by real OCR:
 

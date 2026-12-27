@@ -66,6 +66,12 @@ log = logging.getLogger("starr.graph")
 LANES = {"approve": "fast_track", "partial": "standard", "query": "investigate", "reject": "reject_review"}
 
 
+def named_clauses(text: str) -> list[str]:
+    """Clause numbers a question asks for: "clause 4.2", "clauses 4.1 and 4.2", "cl. 5.1"."""
+    found = re.findall(r"\b(?:clauses?|cl\.?|section)\s*((?:\d+\.\d+(?:\s*(?:,|and|&)\s*)?)+)", text, re.I)
+    return list(dict.fromkeys(n for part in found for n in re.findall(r"\d+\.\d+", part)))
+
+
 def _cite(pol, clause: str, cfg: dict) -> dict:
     """Policy clause, or a change-request rule from the rules file (its own `text` is the citation)."""
     if clause in pol.clauses:
@@ -403,7 +409,7 @@ INTENT_RULES: list[tuple[str, re.Pattern]] = [
     ("decision", re.compile("|".join(f"(?:{p})" for p in ASKS_DECISION), re.I)),
     ("fraud_why", re.compile(r"\b(flag|flagged|fraud|suspicious|duplicate|mismatch|tamper|forg)", re.I)),
     ("explain_line", re.compile(r"\b(why|how)\b.*\b(deduct|reduc|payable|paid|pay|capped|cut|lower|less|disallow|not payable|amount|proportion)|\bexplain\b|\bcalculation\b|\bbreak ?down\b", re.I)),
-    ("policy", re.compile(r"\bclause\b|\bpolicy\b|\bwaiting period\b|\bco-?pay\b|\bsub-?limit\b|\bexclusion\b|\bcovered\b|\bcoverage\b|\bwording\b|\broom rent limit\b", re.I)),
+    ("policy", re.compile(r"\bclause\b|\bclauses\s+\d|\bpolicy\b|\bwaiting period\b|\bco-?pay\b|\bsub-?limit\b|\bexclusion\b|\bcovered\b|\bcoverage\b|\bwording\b|\broom rent limit\b", re.I)),
     ("doc_qa", re.compile(r"\b(who|when|which|where|what)\b.*\b(name|date|admit|admitted|discharge|diagnos|doctor|hospital|bill|procedure|age|dob|lab)", re.I)),
 ]
 
@@ -476,8 +482,11 @@ def build_copilot_graph(ctx):
         if not pol:
             return {"answer": "The plan for this claim is not known, so I cannot quote its policy wording.", "citations": []}
         q = s["question"].lower()
-        hits = []
-        for rx, clauses in KEYWORD_CLAUSES:                    # deterministic keyword -> clause map first
+        named = named_clauses(q)                               # a clause asked for by its number is that clause, or a plain "no such clause"
+        if named and not any(c in pol.clauses for c in named):
+            return {"answer": f"{pol.title} has no clause {', '.join(named)}.", "citations": []}
+        hits = [c for c in named if c in pol.clauses]
+        for rx, clauses in KEYWORD_CLAUSES if not hits else ():  # then the deterministic keyword -> clause map
             if re.search(rx, q):
                 hits += [c for c in clauses if c in pol.clauses and c not in hits]
         if not hits:
